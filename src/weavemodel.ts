@@ -21,6 +21,8 @@ export interface WScene {
 	beats: WBeat[];
 	/** Folded shut on the board. Kept in the note so it stays that way when the weave is reopened. */
 	collapsed?: boolean;
+	/** Lines of the scene that this version doesn't know, kept as they are. */
+	extra?: string[];
 }
 export interface WLane {
 	id: string;
@@ -34,10 +36,8 @@ export interface WeaveModel {
 	/** Linked notes that have not been placed in a scene yet. */
 	basket: WItem[];
 	scenes: WScene[];
-	/** Short code for this weave. Notes it has taken in from a tag get the property `<id>_triaged`. */
-	id?: string;
-	/** The tag notes were last added from. */
-	tag?: string;
+	/** Lines at the top of the block that this version doesn't know (a newer Yarn's, say): kept as they are. */
+	extra?: string[];
 }
 export interface WeaveDefaults {
 	left: string;
@@ -139,12 +139,6 @@ export function parseWeave(body: string, d: WeaveDefaults): WeaveModel {
 			sawLanes = true;
 			continue;
 		}
-		const own = /^(id|tag):\s*(.*)$/i.exec(raw.trim());
-		if (own && !scene && !m.basket.length) {
-			if (own[1].toLowerCase() === "id") m.id = cleanId(own[2]) || undefined;
-			else m.tag = own[2].trim().replace(/^#/, "") || undefined;
-			continue;
-		}
 		const h = /^#{1,6}\s+(.*)$/.exec(raw);
 		if (h) {
 			scene = newScene(h[1].trim() || "Untitled scene");
@@ -157,7 +151,12 @@ export function parseWeave(body: string, d: WeaveDefaults): WeaveModel {
 			continue;
 		}
 		const link = first(raw);
-		if (!link) continue;
+		if (!link) {
+			// not ours to drop: it goes back at the top of the scene (or of the block) on saving
+			const at = scene ?? m;
+			(at.extra = at.extra ?? []).push(raw);
+			continue;
+		}
 		const item = newItem(link);
 		if (/\]\][ \t]*\(hidden\)\s*$/i.test(raw)) item.hidden = true;
 		const indented = /^\s+/.test(raw);
@@ -199,12 +198,12 @@ export function serializeWeave(m: WeaveModel): string {
 	const l = (it: WItem) => `[[${it.link}]]` + (it.hidden ? " (hidden)" : "");
 	const list = (side: "L" | "R") => m.lanes.filter((x) => x.side === side).map((x) => x.name.replace(/,/g, " ")).join(", ");
 	const out = [`left: ${list("L")}`, `thread: ${m.thread}`, `right: ${list("R")}`];
-	if (m.id) out.push(`id: ${m.id}`);
-	if (m.tag) out.push(`tag: ${m.tag}`);
+	out.push(...(m.extra ?? []));
 	for (const it of m.basket) out.push(`~ ${l(it)}`);
 	for (const sc of m.scenes) {
 		out.push("", `## ${sc.name}`);
 		if (sc.collapsed) out.push("collapsed: yes");
+		out.push(...(sc.extra ?? []));
 		for (const b of sc.beats) {
 			out.push(`- ${l(b.item)}`);
 			for (const lane of m.lanes) for (const it of b.sides[lane.id] ?? []) out.push(`    - (${lane.name.replace(/[()]/g, "")}) ${l(it)}`);

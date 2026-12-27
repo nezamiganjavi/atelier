@@ -112,6 +112,8 @@ const host: WeaveHost = {
 	},
 	// ?pick= stands in here too: three tagged notes, all ticked
 	pickTagged: async (from) => ({ id: from.id ?? "lom", tag: from.tag ?? "Stories/lalka", links: ["Tagged one", "Tagged two", "Tagged three"].map((n) => ((BODIES[n] ??= "From the tag."), n)), here: ["The bill"] }),
+	own: {},
+	setOwn: async (own) => void (host.own = own),
 	stamp: async (links, id) => {
 		const fresh = links.filter((l) => !stamps.has(l + " " + id));
 		for (const l of fresh) stamps.add(l + " " + id);

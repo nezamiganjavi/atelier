@@ -72,6 +72,13 @@ export interface WeaveHost {
 	 */
 	linkNotes?(links: string[], model: WeaveModel): Promise<((model: WeaveModel) => Promise<void>) | null>;
 	/**
+	 * Optional: the weave's ID, a short code (notes it has taken in get the property `<id>_triaged`), and the tag
+	 * notes were last added from. Kept in the properties of the weave's note, out of the weave block, which
+	 * versions of Yarn up to 1.2.1 rewrite without lines they don't know.
+	 */
+	own?: { id?: string; tag?: string };
+	setOwn?(own: { id?: string; tag?: string }): Promise<void>;
+	/**
 	 * Optional: let the user pick, from the notes with a tag, those this weave has not taken in before (see `stamp`).
 	 * `have` are the links in the weave. Resolves to the tag and weave ID settled on, the links to add, and the
 	 * notes with that tag that are in the weave already but not stamped; or to null if nothing was picked.
@@ -528,8 +535,6 @@ export class Weave {
 			// undo puts notes back, not folding: scenes stay open or collapsed as they are now
 			const now = new Map(this.state.scenes.map((sc) => [sc.id, !!sc.collapsed]));
 			for (const sc of prev.scenes) if (now.has(sc.id)) sc.collapsed = now.get(sc.id) || undefined;
-			prev.id = this.state.id; // nor the weave's ID and tag
-			prev.tag = this.state.tag;
 			this.state = prev;
 			const restore = this.restores.get(prev);
 			if (!restore) return this.changed();
@@ -689,11 +694,8 @@ export class Weave {
 			says.dataset.role = "weave-id-says";
 			i.addEventListener("change", () => {
 				const id = cleanId(i.value) || undefined;
-				if (id !== this.state.id) {
-					this.state.id = id;
-					this.host.save(this.state);
-				}
-				this.syncId();
+				if (id === this.host.own?.id) return this.syncId();
+				void this.setOwn({ ...this.host.own, id }).then(() => this.syncId());
 			});
 		}
 
@@ -788,11 +790,20 @@ export class Weave {
 		if (cen) cen.checked = !!ui.centerThread;
 	}
 
+	private async setOwn(own: { id?: string; tag?: string }): Promise<boolean> {
+		try {
+			await this.host.setOwn?.(own);
+			return true;
+		} catch {
+			this.toast("Couldn't write to this note's properties");
+			return false;
+		}
+	}
 	/** Show the weave's ID in Options (it may have been set while adding from a tag, or in the note). */
-	private syncId(): void {
+	syncId(): void {
 		const i = this.root.querySelector<HTMLInputElement>('[data-role="weave-id"]'), says = this.root.querySelector('[data-role="weave-id-says"]');
 		if (!i || !says) return;
-		const id = this.state.id;
+		const id = this.host.own?.id;
 		if (document.activeElement !== i || cleanId(i.value) === (id ?? "")) i.value = id ?? "";
 		says.textContent = id
 			? `Notes added from a tag, and notes you snip, get the property ${triagedKey(id)} and are not offered again. With a new ID, all of them are offered again.`
@@ -948,7 +959,7 @@ export class Weave {
 			return this.toast("Couldn't snip that note");
 		}
 		// marked as taken in, so adding from its tag doesn't bring it back
-		const id = this.state.id;
+		const id = this.host.own?.id;
 		const marked = id && this.host.stamp ? this.host.stamp([it.link], id).catch(() => null) : null;
 		this.undoWith(base, async (m) => {
 			await restore(m);
@@ -1001,7 +1012,7 @@ export class Weave {
 				run();
 			});
 		};
-		if (this.host.pickTagged && this.host.linkNotes && this.host.stamp) option("From a tag", "Add notes with a tag that this weave has not had yet", lineIcon(TAG), () => void this.addTagged());
+		if (this.host.pickTagged && this.host.linkNotes && this.host.stamp && this.host.setOwn) option("From a tag", "Add notes with a tag that this weave has not had yet", lineIcon(TAG), () => void this.addTagged());
 		if (this.host.pickNote && this.host.linkNotes) option("Existing note", "Add a note from your vault to the thread", lineIcon(FILE_FIND), () => void this.addExisting());
 		option("New note", "Make a note and add it to the thread", lineIcon(PEN), () => void this.addNote());
 		// unfold from the button up
@@ -1102,12 +1113,13 @@ export class Weave {
 	private async addTagged(): Promise<void> {
 		const { pickTagged, linkNotes, stamp } = this.host;
 		if (!pickTagged || !linkNotes || !stamp || this.busy) return;
-		const pick = await pickTagged({ id: this.state.id, tag: this.state.tag }, allItems(this.state).map((x) => x.link)).catch(() => null);
+		const pick = await pickTagged({ ...this.host.own }, allItems(this.state).map((x) => x.link)).catch(() => null);
 		if (!pick || this.busy) return;
+		// first, so the notes are never added without what remembers them
+		if (!(await this.setOwn({ id: pick.id, tag: pick.tag }))) return;
+		this.syncId();
 		const base = this.state;
 		const model = clone(base);
-		model.id = pick.id;
-		model.tag = pick.tag;
 		const items = pick.links.map(newItem);
 		model.basket.push(...items);
 		this.state = model;

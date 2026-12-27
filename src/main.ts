@@ -16,6 +16,8 @@ import {
 	Editor,
 	TFolder,
 	debounce,
+	getFrontMatterInfo,
+	parseYaml,
 	getAllTags,
 	parseFrontMatterTags,
 	MarkdownPostProcessorContext,
@@ -29,7 +31,7 @@ import { FAB_PRESETS } from "./palette";
 import { buildPreview, isPlaceholderTitle } from "./preview";
 import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, liveSkin } from "./weave";
 import { attachFeel, openFrom } from "./feel";
-import { WeaveModel, addLink, allItems, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
+import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
 import { NotePicker, TaggedPicker } from "./pickers";
 
 export const VIEW_TYPE = "yarn-view";
@@ -38,6 +40,9 @@ const WEAVE_ICON = "waypoints";
 const COLOR_KEY = "card-color";
 const WALLPAPER_KEY = "card-wallpaper";
 const PINNED_KEY = "card-pinned";
+/** On a weave's note: its ID, and the tag notes were last added from. */
+const WEAVE_ID_KEY = "weave-id";
+const WEAVE_TAG_KEY = "weave-tag";
 const CHROME_CLASS = "yarn-chrome-hidden";
 const ICON = "yarn-ball";
 /** A little ball of yarn with a loose thread (drawn on Obsidian's 100×100 icon grid). */
@@ -536,6 +541,19 @@ export default class YarnPlugin extends Plugin {
 			}
 		}
 		return null;
+	}
+
+	/** The weave's ID and tag, from the properties in the note's text. */
+	weaveOwn(text: string): { id?: string; tag?: string } {
+		const info = getFrontMatterInfo(text);
+		if (!info.exists) return {};
+		try {
+			const fm = (parseYaml(info.frontmatter) ?? {}) as Record<string, unknown>;
+			const str = (k: string) => (typeof fm[k] === "string" || typeof fm[k] === "number" ? String(fm[k]).trim() : "");
+			return { id: cleanId(str(WEAVE_ID_KEY)) || undefined, tag: str(WEAVE_TAG_KEY).replace(/^#/, "") || undefined };
+		} catch {
+			return {}; // properties that can't be read
+		}
 	}
 
 	/** Two links in a weave's note are the same note if they resolve to the same file. */
@@ -1102,8 +1120,15 @@ class WeaveView extends ItemView {
 		const file = this.file;
 		if (!file) return;
 		const p = this.plugin;
-		const { model, dirty } = this.read(await this.app.vault.read(file));
+		const text = await this.app.vault.read(file);
+		const { model, dirty } = this.read(text);
+		this.own = p.weaveOwn(text);
+		const view = this;
 		const host: WeaveHost = {
+			get own() {
+				return view.own;
+			},
+			setOwn: (own) => this.setOwn(own),
 			title: file.basename,
 			info: (link) => {
 				const d = this.dest(link);
@@ -1289,6 +1314,19 @@ class WeaveView extends ItemView {
 		};
 	}
 
+	private own: { id?: string; tag?: string } = {};
+	/** Keep the weave's ID and tag in this note's properties. */
+	private async setOwn(own: { id?: string; tag?: string }): Promise<void> {
+		const file = this.file;
+		if (!file) return;
+		await this.app.fileManager.processFrontMatter(file, (fm) => {
+			for (const [k, v] of [[WEAVE_ID_KEY, own.id], [WEAVE_TAG_KEY, own.tag]] as const)
+				if (v) fm[k] = v;
+				else delete fm[k];
+		});
+		this.own = own;
+	}
+
 	/**
 	 * Give each note the property `<id>_triaged` with today's date, unless it has one. The notes keep their modified
 	 * time, as when a card is coloured. A note whose properties can't be read is left alone and counted.
@@ -1341,7 +1379,10 @@ class WeaveView extends ItemView {
 		if (!file || !weave) return;
 		if (weave.busy || this.pendingModel) return this.sourceChanged();
 		const before = serializeWeave(weave.model);
-		const { model, dirty } = this.read(await this.app.vault.read(file));
+		const text = await this.app.vault.read(file);
+		this.own = this.plugin.weaveOwn(text);
+		weave.syncId();
+		const { model, dirty } = this.read(text);
 		if (serializeWeave(model) === before) return;
 		weave.setModel(model);
 		if (dirty) this.queueSave(model);
