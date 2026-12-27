@@ -138,8 +138,6 @@ export interface TaggedPick {
 	tag: string;
 	/** Notes to add, oldest first. */
 	add: TFile[];
-	/** Notes with the tag that are in the weave already, not marked yet. */
-	here: TFile[];
 }
 
 /** Pick, from the notes with a tag, those this weave has not taken in before: a list with every one ticked, and the weave's ID, which names the property that remembers them. */
@@ -265,9 +263,9 @@ export class TaggedPicker extends Modal {
 		const foot = contentEl.createDiv({ cls: "modal-button-container" });
 		this.addBtn = foot.createEl("button", { cls: "mod-cta" });
 		this.addBtn.addEventListener("click", () => {
-			const { add, here } = this.sort(), ticked = add.filter((f) => !this.off.has(f.path));
+			const { add } = this.sort(), ticked = add.filter((f) => !this.off.has(f.path));
 			if (!this.id || !ticked.length) return;
-			this.result = { id: this.id, tag: this.tag, add: ticked, here };
+			this.result = { id: this.id, tag: this.tag, add: ticked };
 			this.close();
 		});
 		foot.createEl("button", { text: "Cancel" }).addEventListener("click", () => this.close());
@@ -280,18 +278,16 @@ export class TaggedPicker extends Modal {
 		this.resolve(this.result);
 	}
 
-	private sort(): { add: TFile[]; here: TFile[]; done: number } {
-		const add: TFile[] = [], here: TFile[] = [], id = this.id.toLowerCase();
+	/** The tag's notes to offer: not in the weave, and not marked as triaged for it (sorted or snipped before). */
+	private sort(): { add: TFile[]; done: number } {
+		const add: TFile[] = [], id = this.id.toLowerCase();
 		let done = 0;
 		for (const f of this.notes) {
-			if (!this.hasTag(f)) continue;
-			const marked = !!id && this.marks(f).some((m) => m.toLowerCase() === id);
-			if (this.have.has(f.path)) {
-				if (!marked) here.push(f);
-			} else if (marked) done++;
+			if (this.have.has(f.path) || !this.hasTag(f)) continue;
+			if (id && this.marks(f).some((m) => m.toLowerCase() === id)) done++;
 			else add.push(f);
 		}
-		return { add, here, done };
+		return { add, done };
 	}
 
 	private refresh(): void {
@@ -301,7 +297,7 @@ export class TaggedPicker extends Modal {
 		const { add, done } = this.sort();
 		this.idSays.setText(
 			this.id
-				? `Each note you add gets the property ${triagedKey(this.id)}, so it isn't offered again.` + (done ? ` ${done === 1 ? "1 note has" : `${done} notes have`} it already and ${done === 1 ? "is" : "are"} left out.` : "")
+				? `A note gets the property ${triagedKey(this.id)} once you put it in a scene or snip it.` + (done ? ` ${done === 1 ? "1 note has" : `${done} notes have`} it already and ${done === 1 ? "is" : "are"} left out.` : "")
 				: "Give this weave a short code, such as lom.",
 		);
 		this.listEl.empty();

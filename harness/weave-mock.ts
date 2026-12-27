@@ -38,7 +38,7 @@ const dark = params.get("theme") === "dark";
 document.body.classList.add(dark ? "theme-dark" : "theme-light");
 const log = (msg: string) => ((document.getElementById("log") as HTMLElement).textContent = msg);
 
-const ui: WeaveUi = { skin: params.get("skin") ?? "snap", density: "peek", loosePos: "bottom", looseDefaultMin: false, basketPin: (params.get("pin") as WeaveUi["basketPin"]) ?? "off", trayRows: params.get("rows") === "one" ? "one" : "full", showNumbers: params.get("nums") !== "off", centerThread: !!params.get("center"), width: (params.get("width") as WeaveUi["width"]) ?? "narrow", form: params.get("form") === "classic" ? undefined : "snap", carry: params.get("carry") === "live" ? "live" : "seam", defLeft: "Keep in mind", defThread: "Thread", defRight: "Texture" };
+const ui: WeaveUi = { skin: params.get("skin") ?? "snap", density: "peek", loosePos: "bottom", looseDefaultMin: false, basketPin: (params.get("pin") as WeaveUi["basketPin"]) ?? "off", timeline: params.get("line") !== "off", trayRows: params.get("rows") === "one" ? "one" : "full", showNumbers: params.get("nums") !== "off", centerThread: !!params.get("center"), width: (params.get("width") as WeaveUi["width"]) ?? "narrow", form: params.get("form") === "classic" ? undefined : "snap", carry: params.get("carry") === "live" ? "live" : "seam", defLeft: "Keep in mind", defThread: "Thread", defRight: "Texture" };
 const defaults = { left: ui.defLeft, thread: ui.defThread, right: ui.defRight };
 const keyOf = (l: string) => l.toLowerCase();
 
@@ -54,7 +54,7 @@ const save = (m: WeaveModel) => {
 	log("saved " + new Date().toLocaleTimeString());
 };
 
-/** Notes marked as taken in, as "note id". */
+/** Notes marked as triaged, as "note id". */
 const stamps = new Set<string>();
 
 const host: WeaveHost = {
@@ -111,14 +111,15 @@ const host: WeaveHost = {
 		return { link, here: have.find((l) => keyOf(l) === keyOf(link)) };
 	},
 	// ?pick= stands in here too: three tagged notes, all ticked
-	pickTagged: async (from) => ({ id: from.id ?? "lom", tag: from.tag ?? "Stories/lalka", links: ["Tagged one", "Tagged two", "Tagged three"].map((n) => ((BODIES[n] ??= "From the tag."), n)), here: ["The bill"] }),
-	own: {},
+	pickTagged: async (from) => ({ id: from.id ?? "lom", tag: from.tag ?? "Stories/lalka", links: ["Tagged one", "Tagged two", "Tagged three"].map((n) => ((BODIES[n] ??= "From the tag."), n)) }),
+	own: params.get("id") ? { id: params.get("id") as string } : {}, // ?id=lom
 	setOwn: async (own) => void (host.own = own),
 	stamp: async (links, id) => {
-		const fresh = links.filter((l) => !stamps.has(l + " " + id));
-		for (const l of fresh) stamps.add(l + " " + id);
-		return { failed: 0, undo: async () => fresh.forEach((l) => stamps.delete(l + " " + id)) };
+		const fresh = links.map((l) => l + " " + id).filter((k) => !stamps.has(k));
+		for (const k of fresh) stamps.add(k);
+		return { failed: 0, undo: async () => fresh.forEach((k) => stamps.delete(k)) };
 	},
+	openSettings: () => log("settings"),
 	linkNotes: async (links, m) => {
 		const before = note;
 		const after = (note = replaceBlock(links.reduce((t, l) => addLink(t, l, params.get("heading") ?? ""), note), serializeWeave(m)));
@@ -178,7 +179,7 @@ if (big > 0) {
 	const m = first.model;
 	const [L, R] = [m.lanes.find((l) => l.side === "L"), m.lanes.find((l) => l.side === "R")];
 	m.basket = Array.from({ length: Number(params.get("basket")) || 6 }, item);
-	m.scenes = Array.from({ length: 4 }, (_, s) => ({
+	m.scenes = Array.from({ length: Number(params.get("scenes")) || 4 }, (_, s) => ({
 		id: "gs" + s,
 		name: `Scene ${s + 1}`,
 		loose: Array.from({ length: Number(params.get("loose")) || 3 }, item),
@@ -190,7 +191,9 @@ if (big > 0) {
 		}),
 	}));
 	// ?fold=N: scene N starts collapsed; ?lmin=N: scene N's loose strip starts closed
-	if (params.get("fold")) m.scenes[Number(params.get("fold")) - 1].collapsed = true;
+	for (const n of (params.get("fold") ?? "").split(",").filter(Boolean)) m.scenes[Number(n) - 1].collapsed = true;
+	// ?bare=N: scene N has no side notes
+	if (params.get("bare")) m.scenes[Number(params.get("bare")) - 1].beats.forEach((b) => (b.sides = {}));
 	if (params.get("lmin")) host.flags["min:" + m.scenes[Number(params.get("lmin")) - 1].name] = true;
 	weave.setModel(m);
 }
