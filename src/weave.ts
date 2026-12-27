@@ -201,9 +201,10 @@ const SIDES = "sides:hidden";
 const BASKET_MIN = "basket:closed";
 /** Below this width (px) the weave has no room for a basket column, and its timeline shows one scene at a time. */
 const NARROW = 700;
+const STRIP = 24;
 /** How wide a side lane without notes is drawn, against one that has some. In between is one that opened for a
  * carried note: wide enough to hit, without pushing the thread about. The same kind of track, so one can glide into the other. */
-const THIN = "minmax(24px, 0fr)", AJAR = "minmax(112px, 0fr)", LANE = "minmax(84px, 1fr)", THREAD = "minmax(118px, 1.4fr)";
+const THIN = `minmax(${STRIP}px, 0fr)`, AJAR = "minmax(112px, 0fr)", LANE = "minmax(84px, 1fr)", THREAD = "minmax(118px, 1.4fr)";
 const SVG = "http://www.w3.org/2000/svg";
 
 /** A plain line eye (open, or struck through when the lanes are hidden), drawn in currentColor. */
@@ -403,6 +404,8 @@ export class Weave {
 	private dwell: { si: number; since: number; done: boolean } | null = null;
 	private wide: { si: number; lane: string } | null = null;
 	private midCol = 0;
+	/** For each column as drawn: is it the thread, or a lane that holds a note somewhere in the weave. */
+	private filled: boolean[] = [];
 	private reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 	constructor(parent: HTMLElement, host: WeaveHost, model: WeaveModel) {
@@ -1428,6 +1431,7 @@ export class Weave {
 		const mid = cols.findIndex((c) => c.side === "M");
 		board.className = K("board " + ui.density);
 		this.midCol = mid;
+		this.filled = cols.map((c) => c.side === "M" || state.scenes.some((sc) => sc.beats.some((b) => this.shown(b.item) && (b.sides[c.id] ?? []).some((x) => this.shown(x)))));
 		this.trayScroll.clear();
 		this.trayBack = [];
 		for (const t of this.root.querySelectorAll<HTMLElement>(Q(".tray")))
@@ -1477,7 +1481,10 @@ export class Weave {
 			const lanes = el("div", "lanes", loom);
 			cols.forEach((c, ci) => {
 				const head = el("div", "lane-head " + c.side + (thin[ci] ? " thin" : ""), lanes);
-				if (thin[ci]) this.laneStrip(head, loom, ci, c.name);
+				if (thin[ci]) {
+					head.dataset.empty = "1";
+					this.laneStrip(head, loom, ci, c.name);
+				}
 				const i = el("input", "lane-name", head);
 				i.type = "text";
 				i.value = c.name;
@@ -1536,7 +1543,7 @@ export class Weave {
 	}
 	private colsOf(loom: HTMLElement, open: number): string[] {
 		const heads = Array.from(loom.querySelectorAll<HTMLElement>(Q(".lane-head")));
-		return heads.map((h, i) => (h.querySelector<HTMLElement>(Q(".lane-name"))?.dataset.lane === "thread" ? THREAD : !h.classList.contains(K("thin")) ? LANE : i === open ? AJAR : THIN));
+		return heads.map((h, i) => (h.querySelector<HTMLElement>(Q(".lane-name"))?.dataset.lane === "thread" ? THREAD : !h.dataset.empty ? LANE : i === open && !(Number(h.dataset.room) > 112) ? AJAR : h.dataset.room ? `minmax(${h.dataset.room}px, 0fr)` : THIN));
 	}
 	/** An empty lane's name, written down its strip. A tap opens the lane to rename it, until the name is left. */
 	private laneStrip(head: HTMLElement, loom: HTMLElement, ci: number, name: string): void {
@@ -1806,22 +1813,69 @@ export class Weave {
 	}
 
 	/** "Keep the thread centred": with more lanes on one side, the thread sits off to the other. The board moves
-	 * sideways, as far as its free margin allows, until the thread is in the middle of the window. Nothing gets
-	 * narrower, and on a full-width board (a phone) nothing moves. */
+	 * sideways, as far as its free margin allows, until the thread is in the middle of the view. Nothing gets
+	 * narrower, and on a full-width board (a phone) nothing moves.
+	 * An empty lane is only a strip, so the thread of its scene is wider and sits elsewhere than in the scenes
+	 * where the lane is full. There the strip gets back as much room as it takes to bring the thread to the middle.
+	 * Everything is worked out from the width of the scenes: the columns themselves may still be moving. */
 	private centre(): void {
-		const { board, scroller } = this;
-		if (!this.host.ui.centerThread) return void (board.style.left = "");
+		const { board, scroller, midCol: mid, filled } = this;
+		const looms = Array.from(board.querySelectorAll<HTMLElement>(Q(".loom")));
+		if (!this.host.ui.centerThread) {
+			board.style.left = "";
+			for (const l of looms) this.airLanes(l, 0, 0);
+			return;
+		}
 		this.centreRo ??= new ResizeObserver(() => this.centre());
 		this.centreRo.observe(scroller);
-		const midEl = board.querySelector(Q(".lanes"))?.children[this.midCol] as HTMLElement | undefined;
-		if (!midEl) return; // every scene folded: keep the place it had
+		const grid = looms[0]?.querySelector<HTMLElement>(Q(".lanes"));
+		if (!grid) return; // every scene folded: keep the place it had
 		const cur = parseFloat(board.style.left) || 0;
-		const s = scroller.getBoundingClientRect(), m = midEl.getBoundingClientRect(), cs = getComputedStyle(scroller);
+		const s = scroller.getBoundingClientRect(), g = grid.getBoundingClientRect(), cs = getComputedStyle(scroller);
+		const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
 		const inner = scroller.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
 		const room = Math.max(0, (inner - board.offsetWidth) / 2);
-		const want = s.left + scroller.clientLeft + scroller.clientWidth / 2 - (m.left + m.width / 2 - cur);
-		const to = Math.round(Math.max(-room, Math.min(room, want)));
+		// the middle of the thread in a scene with these lanes open, from the scene's left, and how much of it is left of that
+		const at = (open: boolean[]) => {
+			const n = (from: number, to: number) => open.slice(from, to).filter(Boolean).length;
+			const l = n(0, mid), r = n(mid + 1, open.length), all = l + r + 1.4, share = (l + 0.7) / all;
+			const free = g.width - gap * (open.length - 1) - STRIP * (open.length - 1 - l - r);
+			return { x: free * share + STRIP * (mid - l) + gap * mid, share };
+		};
+		const middle = s.left + scroller.clientLeft + scroller.clientWidth / 2 - (g.left - cur);
+		const to = Math.round(Math.max(-room, Math.min(room, middle - at(filled).x)));
 		if (to !== cur) board.style.left = to ? to + "px" : "";
+		for (const loom of looms) {
+			const heads = Array.from(loom.querySelectorAll<HTMLElement>(Q(".lane-head")));
+			const { x, share } = at(heads.map((h) => !h.dataset.empty));
+			const off = middle - to - x;
+			// (a phone's thread needs the width more than the middle)
+			if (this.narrow || Math.abs(off) <= STRIP) this.airLanes(loom, 0, 0);
+			else if (off > 0) this.airLanes(loom, off / (1 - share), 0);
+			else this.airLanes(loom, 0, -off / share);
+		}
+	}
+	/** Give a scene's empty lanes this much more room, left and right of the thread. With enough of it a lane is drawn like a full one. */
+	private airLanes(loom: HTMLElement, left: number, right: number): void {
+		const heads = Array.from(loom.querySelectorAll<HTMLElement>(Q(".lane-head")));
+		const { midCol: mid, filled } = this;
+		let moved = false;
+		for (const [from, to, more] of [[0, mid, left], [mid + 1, heads.length, right]]) {
+			const side = heads.map((_, i) => i).slice(from, to).filter((i) => heads[i].dataset.empty);
+			// a lane that is empty in every scene stays a strip where another can take the room
+			const used = side.filter((i) => filled[i]), take = used.length ? used : side;
+			for (const i of side) {
+				const h = heads[i], w = more && take.includes(i) ? String(Math.round(STRIP + more / take.length)) : "";
+				if ((h.dataset.room ?? "") === w) continue;
+				moved = true;
+				if (w) h.dataset.room = w;
+				else delete h.dataset.room;
+				const thin = Number(w) < 84;
+				h.classList.toggle(K("thin"), thin);
+				loom.querySelectorAll(Q(".row")).forEach((r) => r.children[i]?.classList.toggle(K("thin"), thin));
+			}
+		}
+		if (moved) this.setCols(loom, this.colsOf(loom, -1));
 	}
 
 	/** In skins where a note stretches to the height of its row (Snap), a thread note beside taller side

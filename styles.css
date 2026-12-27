@@ -2683,6 +2683,7 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 	writing-mode: vertical-rl; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, transparent); color: var(--muted); font-size: 11px; letter-spacing: .04em; cursor: text;
 }
 .yw-root .yw-R > .yw-strip { margin-left: 4px; }
+.yw-root .yw-lane-head:not(.yw-thin) > .yw-strip { display: none; } /* given room to keep the thread centred: drawn like any lane */
 .yw-root .yw-strip span { min-height: 0; max-height: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .yw-root .yw-cell.yw-thin { pointer-events: none; } /* the strip lies under it */
 .yw-root .yw-naming > .yw-strip, .yw-root.yw-is-dragging .yw-strip { opacity: 0; pointer-events: none; }
