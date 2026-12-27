@@ -2,7 +2,7 @@
 
 A roomy, card-based home screen for Obsidian, built for phones:
 
-- **Card grid.** Notes appear as cards in a two-column masonry layout (more columns on tablets), newest edited first. Cards load in batches as you scroll, so large vaults stay fast. A button in the search bar switches to a single-column list.
+- **Card grid.** Notes appear as cards in a two-column masonry layout (more columns on tablets), newest edited first. Cards load in batches as you scroll, so large vaults stay fast.
 - **Search bar.** Searches note titles and text as you type. Separate words must all match. Yarn reads your notes for searching in the background shortly after Obsidian starts, so results are immediate. If you search before that has finished, matches from titles and labels show at once and the rest follow. If search ever feels slow, run the command **Yarn: Copy search timing report**, which measures where the time goes on that device. The report contains no note text and no search words.
 - **Big + button.** Creates a note in Obsidian's *Default location for new notes* and opens it ready to type. On phones where Obsidian (1.16 and later) floats its own + in the same corner, Yarn leaves that one in charge: tap it, then **Note**.
 - **Colours and wallpapers.** Long-press a card (or right-click it on desktop) to open the sheet. It offers 11 colours, each with light and dark versions, 9 built-in wallpapers, and the option to use any image from your vault as a wallpaper.
@@ -114,7 +114,7 @@ Lines starting with `-` are beats, indented lines are side notes with their lane
 
 Keep a note, or the thread of a weave, in a small window that stays on top of Word or any other app.
 
-- **Open it.** Click **Float this note or thread** in the left ribbon, or use the icon at the top of a weave, a note's file menu, or the commands of the same name. One window is open at a time; floating something else replaces what is in it.
+- **Open it.** Click **Float this note or thread** in the left ribbon, or use the window icon among the buttons at the top of a weave (beside **Options**), a note's file menu, or the commands of the same name. One window is open at a time; floating something else replaces what is in it.
 - **The thread** is a plain list: each scene, the notes on its thread in order, and their side notes set in below them. Click a note to read and edit it in the window, then go back, or step to the previous or next note, with the arrows at the top.
 - **Going back and forth.** Ctrl+Shift+Y goes from any app to the window and back. In a note the typing cursor is ready where you left it; in the thread, the note you read last is picked out in colour, the up and down arrow keys move from there, and Enter opens one. Change it under **Floating window** in settings.
 - **The pin** at the top lets other apps cover the window, or keeps it above them again. Its size, place and what was in it are remembered on each computer.
@@ -168,4 +168,4 @@ npm run build      # type-check + bundle main.js
 npm run harness    # build the browser test harness, then open harness/index.html
 ```
 
-`harness/weave.html` mounts the weave board against a mock note (`?theme=dark`, `?skin=margin`). `harness/index.html` mounts the real board against a mock vault. Use query parameters to change what it shows: `?theme=dark`, `?sheet=1`, `?q=milk`, `?layout=list`, `?count=0`.
+`harness/weave.html` mounts the weave board against a mock note (`?theme=dark`, `?skin=margin`). `harness/index.html` mounts the real board against a mock vault. Use query parameters to change what it shows: `?theme=dark`, `?sheet=1`, `?q=milk`, `?count=0`.

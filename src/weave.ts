@@ -96,6 +96,8 @@ export interface WeaveHost {
 	flags: Record<string, boolean>;
 	saveUi(): void;
 	isDark(): boolean;
+	/** Optional: keep the thread in a small window on top of other apps (desktop). */
+	float?(): void;
 	/** Optional: hide/show the surrounding app UI (Obsidian's header and bottom bar), shared with the board. */
 	chromeHidden?: boolean;
 	setChromeHidden?(hidden: boolean): void;
@@ -283,6 +285,8 @@ function lineIcon(paths: string[]): SVGSVGElement {
 	);
 	return svg;
 }
+/** picture-in-picture-2 */
+const FLOAT = ["M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4", "M14 13h6a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2Z"];
 /** square-pen */
 const PEN = ["M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7", "M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"];
 /** tag */
@@ -486,6 +490,11 @@ export class Weave {
 		this.root.style.setProperty("--yw-inset", px + "px");
 	}
 
+	/** Raise the + (and the end of the scenes) above Obsidian's status bar on desktop. */
+	setFabLift(px: number): void {
+		this.root.style.setProperty("--yw-fab-lift", px + "px");
+	}
+
 	destroy(): void {
 		this.ac.abort();
 		if (this.found) clearTimeout(this.found.timer);
@@ -555,6 +564,14 @@ export class Weave {
 		const optsBtn = el("button", "btn", tools, "Options");
 		optsBtn.dataset.role = "opts";
 		optsBtn.addEventListener("click", () => this.showPanel(this.panel.hasAttribute("hidden")));
+		if (this.host.float) {
+			const b = el("button", "btn eye", tools);
+			b.append(lineIcon(FLOAT));
+			const label = "Float this thread on top of other apps";
+			b.setAttribute("aria-label", label);
+			b.title = label;
+			b.addEventListener("click", () => this.host.float?.());
+		}
 		if (this.host.setChromeHidden) {
 			const fb = (this.fullBtn = el("button", "btn eye full", tools));
 			fb.addEventListener("click", () => {

@@ -100,7 +100,8 @@
 	box-sizing: border-box;
 	width: 7px;
 	height: 7px;
-	margin: 0 6px;
+	/* tucked up to the fullscreen button, whose icon sits well inside its touch area */
+	margin: 0 -4px 0 6px;
 	border-radius: 50%;
 	background: var(--yarn-sync);
 	pointer-events: none;
@@ -161,11 +162,6 @@
 	display: flex;
 	align-items: flex-start;
 	gap: var(--yarn-gap);
-}
-
-.yarn-columns-row.is-list {
-	max-width: 640px;
-	margin: 0 auto;
 }
 
 .yarn-section + .yarn-section {
@@ -1191,7 +1187,7 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 	--font: var(--ui); --font-title: var(--ui); --title-scale: 1;
 	--radius: 12px; --radius-zone: 16px; --border-w: 1px; --gap: 10px;
 	--thread-bg: repeating-linear-gradient(to bottom, var(--thread) 0 7px, color-mix(in srgb, var(--thread) 55%, transparent) 7px 10px);
-	--ground-image: none; --card-image: none; --thread-w: 3px; --stitch: dotted; --yw-inset: 0px;
+	--ground-image: none; --card-image: none; --thread-w: 3px; --stitch: dotted; --yw-inset: 0px; --yw-fab-lift: 0px;
 	position: relative; height: 100%; display: flex; flex-direction: column; overflow: hidden; container: yw / inline-size;
 	background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 14px;
 }
@@ -1235,7 +1231,7 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 .yw-root .yw-btn.yw-eye svg { display: block; width: 16px; height: 16px; }
 .yw-root .yw-btn.yw-eye[aria-pressed="true"] { background: var(--sunk); border-color: var(--line); color: var(--accent); }
 .yw-root .yw-wrap { flex: 1; min-height: 0; display: flex; }
-.yw-root .yw-scroller { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: 12px 96px; background: var(--ground-image); padding-left: 12px; padding-right: 12px; }
+.yw-root .yw-scroller { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: 12px calc(96px + var(--yw-fab-lift)); background: var(--ground-image); padding-left: 12px; padding-right: 12px; }
 .yw-root .yw-board { position: relative; max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
 /* Weave width setting: Narrow is the 900px above; a phone is narrower than any of them anyway. */
 .yw-root[data-width="medium"] .yw-board { max-width: 1240px; }
@@ -1896,7 +1892,7 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 .yw-root.yw-root[data-skin="resonance"] .yw-btn[aria-pressed="true"] { background: var(--yg-sunk); color: var(--yg-ink); }
 .yw-root.yw-root[data-skin="resonance"] .yw-btn:disabled { opacity: .35; }
 
-.yw-root.yw-root[data-skin="resonance"] .yw-scroller { padding: 8px 16px 96px; }
+.yw-root.yw-root[data-skin="resonance"] .yw-scroller { padding: 8px 16px calc(96px + var(--yw-fab-lift)); }
 .yw-root.yw-root[data-skin="resonance"] .yw-board { gap: 16px; }
 .yw-root.yw-root[data-skin="resonance"] .yw-basket,
 .yw-root.yw-root[data-skin="resonance"] .yw-scene { padding: 12px; gap: 8px; background: var(--yg-ground);  box-shadow: var(--yg-raised); }
@@ -1989,13 +1985,15 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 	box-shadow: var(--yg-well);
 }
 .yarn-root.yg .yarn-search:focus-within { box-shadow: var(--yg-well), 0 0 0 1.5px color-mix(in oklab, var(--yg-accent) 70%, transparent), 0 0 22px -2px color-mix(in oklab, var(--yg-g2) 60%, transparent); }
-/* The two controls at the end of the search well (layout, fullscreen) are one matched pair of small raised keys,
-   the same idea as the selected segment in the weave's Titles/Peek switch. Hover only where there is a real
-   pointer, so a tap on a phone does not leave one of them looking different from the other. */
+/* The control at the end of the search well (fullscreen) is a small raised key, the same idea as the selected
+   segment in the weave's Titles/Peek switch. Hover only where there is a real pointer, so a tap on a phone does
+   not leave it looking pressed. */
 .yarn-root.yg .yarn-search { padding-right: 6px; gap: 6px; }
 .yarn-root.yg .yarn-icon-btn { width: 32px; height: 32px; color: var(--yg-ink-2); transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease, scale 260ms var(--yg-snap); }
 .yarn-root.yg .yarn-icon-btn svg { width: 16px; height: 16px; }
-.yarn-root.yg .yarn-layout-btn, .yarn-root.yg .yarn-chrome-btn { background: var(--yg-surface); box-shadow: var(--yg-raised); }
+.yarn-root.yg .yarn-chrome-btn { background: var(--yg-surface); box-shadow: var(--yg-raised); }
+/* the fullscreen button is a visible key here, so the dot keeps clear of its edge */
+.yarn-root.yg .yarn-sync-dot { margin: 0 3px; }
 .yarn-root.yg .yarn-search-clear { margin-right: -2px; color: var(--yg-ink-3); }
 @media (hover: hover) {
 	.yarn-root.yg .yarn-icon-btn:hover { background: var(--yg-surface); color: var(--yg-ink); }
@@ -2097,8 +2095,6 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 .yarn-root.yg .yarn-suggest { top: calc(100% - 6px); }
 /* the colour row scrolls sideways on a phone, which also clips it top and bottom: give the swatches' glow room */
 .yarn-root.yg:not(.is-wide) .yarn-swatch-row { padding-top: 14px; padding-bottom: 16px; margin: -10px 0; }
-/* list layout: the section labels line up with the centred list instead of the pane's far edge */
-.yarn-root.yg .yarn-section:has(> .yarn-columns-row.is-list) > .yarn-section-label { max-width: 640px; margin-inline: auto; }
 .yarn-root.yg.is-wide .yarn-suggest { top: calc(100% - 8px); }
 .yarn-root.yg .yarn-suggest-label, .yarn-root.yg .yarn-sheet-label, .yw-root.yw-root[data-skin="resonance"] .yw-opts h3 { font-family: var(--yg-sans); font-style: normal; font-size: 10.5px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; }
 .yarn-root.yg .yarn-sheet-title, .yw-root.yw-root[data-skin="resonance"] .yw-panel-head h2 { font-family: var(--yg-sans); font-size: 17px; font-weight: 620; letter-spacing: -.012em; }
@@ -2593,7 +2589,7 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 }
 
 /* ---------- weave: the board's floating + (a new note in the scene in view) ---------- */
-.yw-root .yw-wrap { position: relative; --fab-size: 60px; --fab-bottom: calc(20px + var(--yw-inset) + env(safe-area-inset-bottom, 0px)); }
+.yw-root .yw-wrap { position: relative; --fab-size: 60px; --fab-bottom: calc(20px + var(--yw-inset) + var(--yw-fab-lift) + env(safe-area-inset-bottom, 0px)); }
 .yw-root:has(> .yw-shelf.yw-bottom) .yw-wrap { --fab-bottom: 20px; }
 .yw-root .yw-fab {
 	position: absolute; right: 18px; bottom: var(--fab-bottom); z-index: 7;

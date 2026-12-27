@@ -128,6 +128,7 @@ const host: WeaveHost = {
 			log("unlinked " + links.join(", "));
 		};
 	},
+	float: params.get("float") ? () => log("float") : undefined, // ?float=1 shows the desktop-only button
 	ui,
 	flags: { ...(params.get("bmin") ? { "basket:closed": true } : {}), ...(params.get("hide") ? { "sides:hidden": true } : {}) },
 	saveUi: () => log("ui saved"),

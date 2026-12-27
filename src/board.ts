@@ -55,10 +55,8 @@ export interface BoardHost {
 	overflow: "ellipsis" | "fade" | "none";
 	/** How a label chip that is too long for its card ends: faded out, or with "…". */
 	chipOverflow?: "fade" | "ellipsis";
-	layout: "grid" | "list";
 	/** Hex colour for the + button; empty uses the theme accent. */
 	fabColor: string;
-	setLayout(layout: "grid" | "list"): void;
 	/** Optional: hide/show the surrounding app UI (Obsidian's header and bottom bar). */
 	chromeHidden?: boolean;
 	setChromeHidden?(hidden: boolean): void;
@@ -137,7 +135,6 @@ export class Board {
 	private input!: HTMLInputElement;
 	private clearBtn!: HTMLElement;
 	private syncDot!: HTMLElement;
-	private layoutBtn!: HTMLElement;
 	private sheet: HTMLElement | null = null;
 	private fab!: HTMLElement;
 	private suggest!: HTMLElement;
@@ -272,7 +269,7 @@ export class Board {
 		});
 	}
 
-	/** Lift the + button (and the end of the list) above floating app UI such as Obsidian's bottom bar. */
+	/** Lift the + button (and the end of the list) above floating app UI such as Obsidian's bottom bar on phones and status bar on desktop. */
 	updateInsets(): void {
 		const lift = Math.max(0, Math.round(this.host.bottomInset?.() ?? 0));
 		this.root.style.setProperty("--yarn-bottom-lift", lift + "px");
@@ -364,13 +361,6 @@ export class Board {
 		this.syncDot = el("span", "yarn-sync-dot", bar);
 		this.syncDot.setAttribute("role", "img");
 		this.updateSync();
-		this.layoutBtn = el("button", "yarn-icon-btn yarn-layout-btn", bar);
-		this.layoutBtn.addEventListener("click", () => {
-			this.host.setLayout(this.host.layout === "grid" ? "list" : "grid");
-			this.updateLayoutBtn();
-			this.relayout(true);
-		});
-		this.updateLayoutBtn();
 		if (this.host.setChromeHidden) {
 			const btn = (this.chromeBtn = el("button", "yarn-icon-btn yarn-chrome-btn", bar));
 			btn.addEventListener("click", () => {
@@ -588,13 +578,6 @@ export class Board {
 		this.clearBtn.style.display = this.input.value ? "" : "none";
 	}
 
-	private updateLayoutBtn(): void {
-		this.layoutBtn.replaceChildren();
-		const grid = this.host.layout === "grid";
-		this.host.icon(this.layoutBtn, grid ? "rows-3" : "layout-grid");
-		this.layoutBtn.setAttribute("aria-label", grid ? "List view" : "Grid view");
-	}
-
 	updateChromeBtn(): void {
 		if (!this.chromeBtn) return;
 		const hidden = !!this.host.chromeHidden;
@@ -604,7 +587,6 @@ export class Board {
 	}
 
 	private wantedColumns(): number {
-		if (this.host.layout === "list") return 1;
 		const w = this.scroller.clientWidth - 2 * 12;
 		const card = w >= WIDE ? WIDE_CARD : MIN_CARD;
 		return Math.max(2, Math.floor((w + GAP) / (card + GAP)));
@@ -635,15 +617,14 @@ export class Board {
 		this.start = this.rendered = this.pinnedCount;
 		this.colCount = this.wantedColumns();
 		this.columnsEl.replaceChildren();
-		const list = this.host.layout === "list";
 		const wide = this.scroller.clientWidth - 24 >= WIDE;
 		this.root.classList.toggle("is-wide", wide);
-		this.columnsEl.style.maxWidth = wide && !list ? this.colCount * WIDE_CARD + (this.colCount - 1) * GAP + "px" : "";
+		this.columnsEl.style.maxWidth = wide ? this.colCount * WIDE_CARD + (this.colCount - 1) * GAP + "px" : "";
 		const section = (label: string | null, others: boolean) => {
 			const sec = el("div", "yarn-section", this.columnsEl);
 			if (label) el("div", "yarn-section-label", sec, label);
 			if (others) this.topSentinel = el("div", "yarn-top-sentinel", sec);
-			const row = el("div", "yarn-columns-row" + (list ? " is-list" : ""), sec);
+			const row = el("div", "yarn-columns-row", sec);
 			const cols: HTMLElement[] = [];
 			for (let i = 0; i < this.colCount; i++) cols.push(el("div", "yarn-column", row));
 			return cols;
@@ -766,7 +747,7 @@ export class Board {
 		this.pinnedCount = pinned.length;
 		if (pinned.length) this.shown = pinned.concat(this.shown.filter((n) => !this.pinnedIds.has(n.id)));
 		// Nothing moved (e.g. only a colour or property changed): repaint in place instead of rebuilding.
-		const sig = `${this.host.layout}|${this.wantedColumns()}|${pinned.length}|` + this.shown.map((n) => n.id + ":" + n.mtime).join("|");
+		const sig = `${this.wantedColumns()}|${pinned.length}|` + this.shown.map((n) => n.id + ":" + n.mtime).join("|");
 		// (This must not cancel a batch that is still loading, or the board would stay empty.)
 		if (sig === this.shownSig && this.columnsEl.querySelector(".yarn-card")) {
 			this.restyle();
