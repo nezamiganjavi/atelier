@@ -1046,6 +1046,62 @@ body.yarn-chrome-hidden .yw-root .yw-bar {
 	mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 }
 
+/* ================= the floating window (desktop) ================= */
+/* One slim bar replaces Obsidian's title bar, tab strip and note header. */
+body[data-yarn-window] { --yf-bar: 34px; display: flex; flex-direction: column; }
+body[data-yarn-window] > .yf-bar {
+  flex: none; height: var(--yf-bar); display: flex; align-items: center; gap: 2px; padding: 0 6px 0 14px;
+  background: var(--background-primary); color: var(--text-muted); -webkit-app-region: drag; user-select: none;
+}
+body[data-yarn-window] > .app-container { flex: 1; min-height: 0; height: auto; }
+body[data-yarn-window] > .titlebar { display: none; }
+body[data-yarn-window] .view-header { display: none; }
+body[data-yarn-window] .workspace-tab-header-container { display: none; }
+/* a link opened in a new tab needs the strip to get back from */
+body[data-yarn-window] .workspace-tab-header-container:has(.workspace-tab-header + .workspace-tab-header) { display: flex; padding-inline: 8px; }
+.yf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-small); font-weight: var(--font-medium); }
+.yf-bar .yf-btn {
+  -webkit-app-region: no-drag; flex: none; width: 26px; height: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  background: none; box-shadow: none; border: 0; border-radius: 7px; color: var(--text-faint); transition: background 120ms, color 120ms;
+}
+.yf-bar .yf-btn:first-child { margin-left: -8px; margin-right: 2px; }
+.yf-bar .yf-btn:hover:not(:disabled) { background: var(--background-modifier-hover); color: var(--text-normal); }
+.yf-bar .yf-btn:disabled { opacity: .4; }
+.yf-bar .yf-btn.is-on { color: var(--interactive-accent); }
+.yf-bar .yf-btn.is-on svg { fill: currentColor; }
+.yf-bar .yf-btn svg { width: 15px; height: 15px; }
+
+/* the note itself: the same editor, with less room around the text */
+body[data-yarn-window] .markdown-source-view.mod-cm6 .cm-scroller, body[data-yarn-window] .markdown-preview-view { padding: 6px 16px 24px; }
+body[data-yarn-window] { --file-margins: 6px 16px; --inline-title-size: 1.25em; }
+
+/* the thread */
+.workspace-leaf-content[data-type="yarn-thread"] .view-content.yf-thread { padding: 2px 8px 20px; overflow-y: auto; background: var(--background-primary); }
+.yf-thread button { height: auto; background: none; box-shadow: none; border: 0; text-align: left; font: inherit; color: inherit; white-space: normal; }
+.yf-thread .yf-scene-head {
+  position: sticky; top: -2px; z-index: 1; width: 100%; display: flex; align-items: center; justify-content: flex-start; gap: 6px; padding: 8px 8px 6px;
+  border-radius: 0; background: var(--background-primary); color: var(--text-muted); font-size: var(--font-ui-small); font-weight: var(--font-semibold);
+}
+.yf-fold { display: inline-flex; color: var(--text-faint); transition: transform 140ms; }
+.yf-fold svg { width: 14px; height: 14px; }
+.yf-scene.is-folded .yf-fold { transform: rotate(-90deg); }
+.yf-scene.is-folded .yf-row { display: none; }
+.yf-thread .yf-row { position: relative; width: 100%; display: block; padding: 8px 28px 9px 28px; border-radius: 10px; transition: background 120ms; }
+.yf-thread .yf-row:hover:not(:disabled) { background: var(--background-modifier-hover); }
+.yf-thread .yf-row.is-last { background: var(--background-secondary); }
+.yf-thread button:focus-visible, .yf-bar .yf-btn:focus-visible { box-shadow: inset 0 0 0 2px var(--background-modifier-border-focus); }
+.yf-title { display: block; font-size: var(--font-ui-medium); font-weight: var(--font-semibold); line-height: 1.35; color: var(--text-normal); }
+.yf-text { margin-top: 2px; font-size: var(--font-ui-small); line-height: 1.5; color: var(--text-muted); white-space: pre-line; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.yf-n { position: absolute; right: 10px; top: 10px; font-size: var(--font-ui-smaller); color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.yf-thread .yf-side { padding-left: 46px; }
+.yf-side .yf-title { font-size: var(--font-ui-small); font-weight: var(--font-medium); }
+.yf-side .yf-text { -webkit-line-clamp: 2; }
+.yf-lane { display: block; font-size: var(--font-ui-smaller); color: var(--text-faint); }
+.yf-empty { padding: 24px 16px; color: var(--text-muted); font-size: var(--font-ui-small); }
+@media (prefers-reduced-motion: reduce) { .yf-fold, .yf-row, .yf-btn { transition: none !important; } }
+/* an edge of its own, so a white note does not melt into a white page behind it */
+body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index: 9999; pointer-events: none; border: 1px solid var(--background-modifier-border); }
+
 /* ================= Weaves ================= */
 /* Generated from the Weaves prototype; class names are prefixed "yw-" and everything is scoped to .yw-root. */
 
