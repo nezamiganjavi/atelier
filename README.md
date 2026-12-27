@@ -100,6 +100,16 @@ thread: Thread
 right: Texture
 ~ [[A note still in the basket]]
 
+## The second date
+- [[He arrives early]]
+    - (Keep in mind) [[He is still lying to himself]]
+- [[Lalka's eyes]]
+~ [[Rule - no interior monologue]]
+```
+````
+
+Lines starting with `-` are beats, indented lines are side notes with their lane in brackets, and lines starting with `~` are loose notes. In reading view and live preview the block shows as an **Open weave** card. You can also type an empty `weave` block into a note yourself to give it a weave.
+
 ## Floating window (desktop)
 
 Keep a note, or the thread of a weave, in a small window that stays on top of Word or any other app.
@@ -110,16 +120,6 @@ Keep a note, or the thread of a weave, in a small window that stays on top of Wo
 - **The pin** at the top lets other apps cover the window, or keeps it above them again. Its size, place and what was in it are remembered on each computer.
 
 It relies on parts of Obsidian that are not documented for plugins, so an Obsidian update could stop it staying on top.
-
-## The second date
-- [[He arrives early]]
-    - (Keep in mind) [[He is still lying to himself]]
-- [[Lalka's eyes]]
-~ [[Rule - no interior monologue]]
-```
-````
-
-Lines starting with `-` are beats, indented lines are side notes with their lane in brackets, and lines starting with `~` are loose notes. In reading view and live preview the block shows as an **Open weave** card. You can also type an empty `weave` block into a note yourself to give it a weave.
 
 ## Install with auto-updates (BRAT)
 
