@@ -93,6 +93,7 @@ const host: BoardHost = {
 	tagLabel: (t) => (t === "lanternkeeper" ? "The Lantern Keeper, a novel" : t === "fieldnotes" ? "Field Notes" : t.toLowerCase() === "characters/lalka" ? "A Portrait of Lalka by Milād" : t.toLowerCase() === "forms" ? "Entropic Forms, or The Story of Alice" : t),
 	getTags: (id) => [...new Set((bodies.get(id) ?? "").match(/#[A-Za-z][\w/-]*/g) ?? [])].map((t) => t.slice(1)),
 	setStyle: async (id, patch) => void styles.set(id, { ...styles.get(id), ...patch }),
+	panelPicture: () => (params.get("pic") ? "pics/" + params.get("pic") + ".jpg" : null),
 	resolveImage: (link) => (look ? "pics/" + link : null),
 	open: (id, newTab) => log("open " + id + (newTab ? " (new tab)" : "")),
 	create: () => log("create"),
@@ -126,6 +127,7 @@ if (params.get("hidden")) root.style.display = "none";
 let board = new Board(root, host);
 if (look) {
 	root.classList.add("yd-scope", "yd");
+	if (params.get("pp")) root.dataset.pp = params.get("pp")!;
 	root.dataset.yt = params.get("type") ?? "book";
 	attachFeel(root, { restAfter: () => 0 });
 }

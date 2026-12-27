@@ -66,6 +66,8 @@ export interface BoardHost {
 	bottomInset?(): number;
 	/** Optional: what Obsidian Sync is doing, shown as a dot in the search bar; null shows nothing. */
 	syncStatus?(): SyncStatus | null;
+	/** Optional: a picture for the pinned notes' panel when none of them has one; null leaves the panel out. */
+	panelPicture?(): string | null;
 	/** Optional: how the look in use lays the board out, where it differs from the usual. */
 	look?: BoardLook | null;
 	/** Optional: a search index that outlives this board (the plugin's); otherwise the board keeps its own. */
@@ -183,6 +185,8 @@ export class Board {
 	private panel: HTMLElement | null = null;
 	/** The big notes, worked out for what is on the board: two columns wide, or tall. */
 	private shapes = new Map<string, "wide" | "tall">();
+	/** Where the last few big notes went, to spread the next ones. */
+	private bigAt: Array<{ col: number; top: number }> = [];
 	private panelObs: ResizeObserver | null = null;
 	/** Pinned notes on the whole board, whatever the search leaves of them: the panel's place depends on it. */
 	private pinnedAll = 0;
@@ -697,6 +701,7 @@ export class Board {
 	private async resetColumns(): Promise<void> {
 		this.generation++;
 		this.loading = false;
+		this.bigAt = [];
 		this.lastWidth = this.scroller.clientWidth;
 		this.start = this.rendered = this.pinnedCount;
 		this.colCount = this.wantedColumns();
@@ -791,6 +796,19 @@ export class Board {
 		cols[0].parentElement!.classList.add("is-level");
 	}
 
+	/** With no picture among the pinned notes, the panel shows one of the board's own above them, or is left out. */
+	private dressPanel(panel: HTMLElement): void {
+		const url = this.host.panelPicture?.() ?? null;
+		panel.classList.toggle("is-bare", !url);
+		if (!url) return;
+		const img = el("img", "yarn-panel-picture");
+		img.alt = "";
+		img.addEventListener("load", () => pictureTone(img, panel));
+		img.src = url;
+		panel.prepend(img);
+		panel.classList.add("has-picture");
+	}
+
 	/** The pinned note the panel belongs to: one marked big, else one with a picture. Its text lies on the panel itself. */
 	private panelLead(slice: NoteRef[], previews: Preview[]): number {
 		const big = slice.findIndex((n) => this.styleOf(n.id).big);
@@ -806,8 +824,8 @@ export class Board {
 	private async markBig(from: number, to: number): Promise<void> {
 		if (!this.host.look?.panel || this.colCount < 2) return this.shapes.clear();
 		const reach = Math.min(12, Math.max(9, this.colCount * 2));
-		const first = Math.max(this.pinnedCount, from - 2 * reach);
-		const near = this.shown.slice(first, to + 2 * reach);
+		const first = Math.max(this.pinnedCount, from - 3 * reach);
+		const near = this.shown.slice(first, to + 3 * reach);
 		const picture: boolean[] = [];
 		const writing = await Promise.all(near.map(async (n, i) => {
 			const p = await this.previewFor(n);
@@ -823,11 +841,17 @@ export class Board {
 		};
 		const wide = writing.map((_, i) => most(writing, i));
 		const height = writing.map((w, i) => (picture[i] ? 1e6 : wide[i] ? 0 : w));
+		const tall = height.map((_, i) => !wide[i] && most(height, i));
+		// a wide window shows more notes at once, and has room for one more: the next longest writing
+		if (this.colCount >= 7) {
+			const rest = writing.map((w, i) => (wide[i] || tall[i] ? 0 : w));
+			rest.forEach((_, i) => most(rest, i) && (wide[i] = true));
+		}
 		for (let i = from; i < to && i < this.shown.length; i++) {
 			const { id } = this.shown[i];
 			const at = i - first;
 			if (wide[at]) this.shapes.set(id, "wide");
-			else if (most(height, at)) this.shapes.set(id, "tall");
+			else if (tall[at]) this.shapes.set(id, "tall");
 			else if (this.styleOf(id).big) this.shapes.set(id, picture[at] ? "tall" : "wide");
 			else this.shapes.delete(id);
 		}
@@ -842,11 +866,17 @@ export class Board {
 		return s === "wide";
 	}
 
+	/** On a wide window, how much a big note at this column and height would crowd the ones already there (px it may go lower instead). */
+	private crowding(col: number, top: number): number {
+		if (this.colCount < 7) return 0;
+		return this.bigAt.reduce((sum, b) => sum + (Math.abs(b.top - top) < 900 ? Math.max(0, 4 - Math.abs(b.col - col)) * 110 : 0), 0);
+	}
+
 	/** The two neighbouring columns that end highest and most level, and the hole a note over both would leave. */
 	private bestPair(): { at: number; ends: number[]; hole: number } {
 		const ends = this.columns.map((c) => c.offsetTop + c.offsetHeight);
 		let at = 0;
-		const cost = (i: number) => Math.max(ends[i], ends[i + 1]) + Math.abs(ends[i] - ends[i + 1]);
+		const cost = (i: number) => Math.max(ends[i], ends[i + 1]) + Math.abs(ends[i] - ends[i + 1]) + this.crowding(i + 0.5, Math.max(ends[i], ends[i + 1]));
 		for (let i = 1; i < ends.length - 1; i++) if (cost(i) < cost(at)) at = i;
 		return { at, ends, hole: Math.abs(ends[at] - ends[at + 1]) };
 	}
@@ -854,11 +884,20 @@ export class Board {
 	/** Add a note at the end of the columns: in the shortest, or over the two neighbours that leave the smallest hole. */
 	private place(card: HTMLElement, id: string): void {
 		if (!this.shape(card, id)) {
-			this.shortestColumn(this.columns).appendChild(card);
+			let col = this.shortestColumn(this.columns);
+			if (this.shapes.get(id) === "tall") {
+				const end = (c: HTMLElement) => c.offsetTop + c.offsetHeight;
+				const cost = this.columns.map((c, i) => end(c) + this.crowding(i, end(c)));
+				col = this.columns[cost.indexOf(Math.min(...cost))];
+				this.bigAt.push({ col: this.columns.indexOf(col), top: end(col) });
+			}
+			col.appendChild(card);
 			this.fitContent(card);
 			return;
 		}
 		const { at, ends } = this.bestPair();
+		this.bigAt.push({ col: at + 0.5, top: Math.max(ends[at], ends[at + 1]) });
+		if (this.bigAt.length > 8) this.bigAt.shift();
 		const [a, b] = [this.columns[at], this.columns[at + 1]];
 		const d = ends[at] - ends[at + 1];
 		a.appendChild(card);
@@ -1082,6 +1121,7 @@ export class Board {
 		const previews = await Promise.all(slice.map((n) => this.previewFor(n)));
 		if (gen !== this.generation) return;
 		const lead = this.panel ? this.panelLead(slice, previews) : -1;
+		if (this.panel && lead < 0) this.dressPanel(this.panel);
 		const order = slice.map((_, i) => i);
 		if (lead > 0) order.unshift(order.splice(lead, 1)[0]);
 		order.forEach((i) => {
@@ -1092,7 +1132,7 @@ export class Board {
 				card.classList.remove("is-big", "is-tall");
 				card.style.marginTop = "";
 				card.classList.toggle("is-lead", i === lead);
-				if (i === lead) {
+				if (i === lead && this.panel) {
 					this.panel!.prepend(card);
 					this.panel!.style.setProperty("--yarn-tone", card.style.getPropertyValue("--yarn-tone"));
 				}
@@ -1238,6 +1278,7 @@ export class Board {
 				// Start a fresh window at the target; newer notes load above as you scroll up.
 				this.generation++;
 				this.loading = false;
+				this.bigAt = [];
 				this.start = this.rendered = index;
 				this.columns.forEach((c, i) => {
 					this.spacers[i].style.height = "0px";
@@ -1437,7 +1478,6 @@ export class Board {
 		const tags = this.host.getTags?.(id) ?? [];
 		const title = card.querySelector(".yarn-card-title");
 		// one short tag has room beside the title, for looks that put it there
-		card.classList.toggle("has-one-tag", tags.length === 1 && (this.host.tagLabel?.(tags[0]) ?? tags[0]).length <= 14 && !!title && (title.textContent ?? "").length + (this.host.tagLabel?.(tags[0]) ?? tags[0]).length <= 26);
 		if (!tags.length) return;
 		const body = card.querySelector<HTMLElement>(".yarn-card-body") ?? card;
 		const row = el("div", "yarn-card-tags", body);
@@ -1480,7 +1520,8 @@ export class Board {
 			const list = el("div", "yarn-tagrow-list");
 			const at = row.firstElementChild?.scrollLeft ?? 0;
 			for (const it of items) {
-				const b = el("button", "yarn-tagrow-item", list, it.label);
+				const b = el("button", "yarn-tagrow-item", list);
+				el("span", "yarn-tagrow-name", b, it.label);
 				b.dataset.query = it.query;
 				if (it.query) b.title = it.query;
 				el("span", "yarn-tagrow-n", b, String(it.n));
