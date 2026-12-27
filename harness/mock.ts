@@ -127,7 +127,6 @@ let board = new Board(root, host);
 if (look) {
 	root.classList.add("yd-scope", "yd");
 	root.dataset.yt = params.get("type") ?? "book";
-	if (params.get("knit")) root.dataset.knit = "";
 	attachFeel(root, { restAfter: () => 0 });
 }
 (window as any).board = board;

@@ -1011,7 +1011,7 @@ class YarnView extends ItemView {
 			open: (id, newTab) => {
 				const f = p.file(id);
 				if (!f) return;
-				const card = newTab || p.settings.globalTheme === "basic" ? null : this.contentEl.querySelector<HTMLElement>(`.yarn-column .yarn-card[data-id="${CSS.escape(id)}"]`);
+				const card = newTab || p.settings.globalTheme === "basic" ? null : this.contentEl.querySelector<HTMLElement>(`:is(.yarn-column, .yarn-panel) > .yarn-card[data-id="${CSS.escape(id)}"]`);
 				if (card) openFrom(card, "card");
 				const target = newTab ? this.app.workspace.getLeaf("tab") : this.leaf;
 				void target.openFile(f, { active: true });
