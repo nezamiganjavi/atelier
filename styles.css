@@ -380,6 +380,16 @@ body.yarn-system-font .yarn-root {
 	-webkit-tap-highlight-color: transparent;
 }
 
+/* Obsidian's native phone interface (1.16) floats its own + in this corner, drawn over the page.
+   On a foldable iPhone its buttons sit in a side bar instead (has-native-bar), so ours stays. */
+body.is-phone.has-native-chrome:not(.has-native-bar) .yarn-root .yarn-fab {
+	display: none;
+}
+/* The list only has to clear Obsidian's bar, not a + of ours above it. */
+body.is-phone.has-native-chrome:not(.has-native-bar) .yarn-root .yarn-scroller {
+	padding-bottom: calc(24px + var(--yarn-bottom-lift) + env(safe-area-inset-bottom, 0px));
+}
+
 .yarn-root .yarn-fab:active {
 	transform: scale(0.94);
 }
