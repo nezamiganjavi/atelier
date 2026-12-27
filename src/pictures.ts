@@ -3,9 +3,9 @@
 import bordighera from "./pictures/bordighera.webp"; // Palm Trees at Bordighera
 import lilies from "./pictures/lilies.webp"; // Water Lilies
 import poplars from "./pictures/poplars.webp"; // The Four Trees
-import venice from "./pictures/venice.webp"; // The Doge's Palace Seen from San Giorgio Maggiore
+import seine from "./pictures/seine.webp"; // Morning on the Seine near Giverny
 
-export const PAINTINGS = [venice, bordighera, poplars, lilies];
+export const PAINTINGS = [poplars, bordighera, seine, lilies];
 
 /** One of a list for each day, in turn. A day starts at four in the morning, so a late evening keeps its picture. */
 export function ofTheDay<T>(list: T[], now = new Date()): T {

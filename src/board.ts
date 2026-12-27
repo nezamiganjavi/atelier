@@ -164,8 +164,6 @@ function takeTone(img: HTMLImageElement, card: HTMLElement): boolean {
 		const [red, green, blue] = sum;
 		card.classList.toggle("is-sunny", red > blue * 1.35 && green > blue * 1.2 && green > red * 0.68);
 		card.classList.add("has-tone");
-		// the panel stands on the colour of its picture
-		if (card.classList.contains("is-lead")) card.parentElement?.style.setProperty("--yarn-tone", card.style.getPropertyValue("--yarn-tone"));
 		return true;
 	} catch {
 		return false; // a picture the page may not read keeps the usual ground
@@ -797,9 +795,10 @@ export class Board {
 		cols[0].parentElement!.classList.add("is-level");
 	}
 
-	/** With no picture among the pinned notes, the panel shows one of the board's own above them, or is left out. */
-	private dressPanel(panel: HTMLElement): void {
-		const url = this.host.panelPicture?.() ?? null;
+	/** The panel's picture fills it, behind the notes: the leading note's own, else one of the board's. With neither, the panel is left out. */
+	private dressPanel(panel: HTMLElement, own: string | null = null): void {
+		const url = own ?? this.host.panelPicture?.() ?? null;
+		panel.classList.toggle("has-picture", !!url);
 		panel.classList.toggle("is-bare", !url);
 		if (!url) return;
 		// the same picture is kept when the board is laid out again, so it doesn't blink
@@ -813,12 +812,15 @@ export class Board {
 		pic.onload = () => pictureTone(pic, panel);
 		pic.onerror = () => {
 			pic.remove();
-			panel.classList.remove("has-picture");
-			panel.classList.add("is-bare");
+			this.panelImg = null;
+			if (own) this.dressPanel(panel);
+			else {
+				panel.classList.remove("has-picture");
+				panel.classList.add("is-bare");
+			}
 		};
 		if (pic.complete && pic.naturalWidth) pictureTone(pic, panel);
 		panel.prepend(pic);
-		panel.classList.add("has-picture");
 	}
 
 	/** The pinned note the panel belongs to: one marked big, else one with a picture. Its text lies on the panel itself. */
@@ -1133,7 +1135,10 @@ export class Board {
 		const previews = await Promise.all(slice.map((n) => this.previewFor(n)));
 		if (gen !== this.generation) return;
 		const lead = this.panel ? this.panelLead(slice, previews) : -1;
-		if (this.panel && lead < 0) this.dressPanel(this.panel);
+		if (this.panel) {
+			const image = lead < 0 ? undefined : previews[lead].image;
+			this.dressPanel(this.panel, image ? this.host.resolveImage(image, slice[lead].id) : null);
+		}
 		const order = slice.map((_, i) => i);
 		if (lead > 0) order.unshift(order.splice(lead, 1)[0]);
 		order.forEach((i) => {
