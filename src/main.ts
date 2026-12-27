@@ -16,6 +16,8 @@ import {
 	Editor,
 	TFolder,
 	debounce,
+	getFrontMatterInfo,
+	parseYaml,
 	getAllTags,
 	parseFrontMatterTags,
 	MarkdownPostProcessorContext,
@@ -24,12 +26,15 @@ import {
 	Scope,
 } from "obsidian";
 import { Board, BoardHost, BoardState, NoteRef, NoteStyle, SearchTiming } from "./board";
+import { FLOAT_ICON, FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
+import { readSyncStatus, watchSyncStatus } from "./syncstatus";
 import { FAB_PRESETS } from "./palette";
 import { buildPreview, isPlaceholderTitle } from "./preview";
 import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, liveSkin } from "./weave";
 import { attachFeel, openFrom } from "./feel";
-import { WeaveModel, addLink, allItems, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, uncutLinks } from "./weavemodel";
+import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
+import { NotePicker, TaggedPicker } from "./pickers";
 
 export const VIEW_TYPE = "yarn-view";
 export const WEAVE_VIEW = "yarn-weave";
@@ -37,6 +42,9 @@ const WEAVE_ICON = "waypoints";
 const COLOR_KEY = "card-color";
 const WALLPAPER_KEY = "card-wallpaper";
 const PINNED_KEY = "card-pinned";
+/** On a weave's note: its ID, and the tag notes were last added from. */
+const WEAVE_ID_KEY = "weave-id";
+const WEAVE_TAG_KEY = "weave-tag";
 const CHROME_CLASS = "yarn-chrome-hidden";
 const ICON = "yarn-ball";
 /** A little ball of yarn with a loose thread (drawn on Obsidian's 100×100 icon grid). */
@@ -112,6 +120,8 @@ interface YarnSettings {
 	pullProps: boolean;
 	/** Which properties, one name per line. */
 	pullPropNames: string;
+	/** Desktop: the shortcut that goes between the floating window and the app in use before it. */
+	floatKey: string;
 	weave: WeaveUi;
 	/** Per note path: which scenes are folded and which loose strips are minimized. */
 	weaveFlags: Record<string, Record<string, boolean>>;
@@ -142,6 +152,7 @@ const DEFAULTS: YarnSettings = {
 	pullTags: false,
 	pullProps: false,
 	pullPropNames: "created",
+	floatKey: "Ctrl+Shift+Y",
 	weave: { skin: "snap", form: "snap", carry: "seam", density: "peek", loosePos: "bottom", looseDefaultMin: false, basketPin: "off", trayRows: "full", showNumbers: true, width: "narrow", defLeft: "Keep in mind", defThread: "Thread", defRight: "Texture" },
 	weaveFlags: {},
 };
@@ -158,6 +169,8 @@ export default class YarnPlugin extends Plugin {
 	});
 	/** Search timings of the last board that was closed, for the timing report. */
 	lastTimings: SearchTiming[] = [];
+	/** The small window that stays on top of other apps. Null on phones and tablets. */
+	floating: FloatWindow | null = null;
 
 	async onload(): Promise<void> {
 		this.settings = Object.assign({}, DEFAULTS, await this.loadData());
@@ -169,11 +182,13 @@ export default class YarnPlugin extends Plugin {
 		this.registerView(VIEW_TYPE, (leaf) => new YarnView(leaf, this));
 		addIcon(ICON, ICON_SVG);
 		this.addRibbonIcon(ICON, "Open Yarn", () => void this.activate(true));
-		this.addCommand({ id: "open", name: "Open board", callback: () => void this.activate(true) });
-		this.addCommand({ id: "new-note", name: "New note", callback: () => void this.createNote() });
+		// Every command has an icon: Obsidian's phone bar shows a question mark for one without.
+		this.addCommand({ id: "open", icon: ICON, name: "Open board", callback: () => void this.activate(true) });
+		this.addCommand({ id: "new-note", icon: "square-pen", name: "New note", callback: () => void this.createNote() });
 		this.addCommand({
 			id: "search",
 			name: "Search notes",
+			icon: "search",
 			callback: async () => {
 				const view = await this.activate(true);
 				view?.board?.focusSearch();
@@ -205,6 +220,7 @@ export default class YarnPlugin extends Plugin {
 		this.addCommand({
 			id: "weave-note",
 			name: "Weave this note",
+			icon: WEAVE_ICON,
 			checkCallback: (checking) => {
 				const f = this.app.workspace.getActiveFile();
 				if (!f || f.extension !== "md") return false;
@@ -220,6 +236,7 @@ export default class YarnPlugin extends Plugin {
 		this.addCommand({
 			id: "weave-find",
 			name: "Find a note in this weave",
+			icon: "text-search",
 			checkCallback: (checking) => {
 				const v = this.app.workspace.getActiveViewOfType(WeaveView);
 				if (!v?.weave) return false;
@@ -227,10 +244,12 @@ export default class YarnPlugin extends Plugin {
 				return true;
 			},
 		});
+		if (Platform.isDesktopApp) this.floating = new FloatWindow(this);
 		this.registerMarkdownCodeBlockProcessor("weave", (src, elm, ctx) => this.renderWeaveEmbed(src, elm, ctx));
 		this.addCommand({
 			id: "copy-layout-report",
 			name: "Copy layout report (for troubleshooting)",
+			icon: "clipboard-list",
 			callback: async () => {
 				await navigator.clipboard.writeText(this.layoutReport());
 				new Notice("Yarn layout report copied");
@@ -239,6 +258,7 @@ export default class YarnPlugin extends Plugin {
 		this.addCommand({
 			id: "copy-search-timing-report",
 			name: "Copy search timing report (for troubleshooting)",
+			icon: "timer",
 			callback: async () => {
 				const notice = new Notice("Yarn: measuring search…", 0);
 				let report: string;
@@ -292,11 +312,17 @@ export default class YarnPlugin extends Plugin {
 			this.registerEvent(this.app.workspace.on("css-change", () => this.forEachView((v) => v.board?.restyle())));
 			this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.updateChrome()));
 			this.registerEvent(this.app.workspace.on("layout-change", () => this.updateChrome()));
+			if (Platform.isMobile) {
+				const showSync = () => this.forEachView((v) => v.board?.updateSync());
+				for (const ref of watchSyncStatus(this.app, showSync)) this.registerEvent(ref);
+				showSync();
+			}
 			if (this.settings.openOnStartup) void this.activate(false);
 		});
 	}
 
 	onunload(): void {
+		this.floating?.destroy();
 		this.reclaimTopSpace(null);
 		document.body.classList.remove(CHROME_CLASS, "yarn-system-font");
 	}
@@ -473,6 +499,18 @@ export default class YarnPlugin extends Plugin {
 
 	/** Height of Obsidian's floating mobile bottom bar, if it is showing. */
 	bottomInset(): number {
+		// Obsidian 1.16's native bar is drawn over the page, outside it: it can't be hidden or
+		// measured from here, so take its size from the variables Obsidian lays pages out with.
+		// (Callers add env(safe-area-inset-bottom) themselves.)
+		const body = document.body.classList;
+		if (body.contains("is-phone") && body.contains("has-native-chrome") && !body.contains("has-native-bar")) {
+			const probe = document.body.createDiv();
+			probe.style.cssText =
+				"position:fixed;visibility:hidden;pointer-events:none;height:calc(var(--navbar-height, 64px) + var(--navbar-bottom-offset, 16px) - env(safe-area-inset-bottom, 0px));";
+			const covered = probe.getBoundingClientRect().height;
+			probe.remove();
+			return covered;
+		}
 		const nav = document.querySelector<HTMLElement>(".mobile-navbar");
 		if (!nav || document.body.classList.contains(CHROME_CLASS) || getComputedStyle(nav).display === "none") return 0;
 		const r = nav.getBoundingClientRect();
@@ -535,6 +573,19 @@ export default class YarnPlugin extends Plugin {
 			}
 		}
 		return null;
+	}
+
+	/** The weave's ID and tag, from the properties in the note's text. */
+	weaveOwn(text: string): { id?: string; tag?: string } {
+		const info = getFrontMatterInfo(text);
+		if (!info.exists) return {};
+		try {
+			const fm = (parseYaml(info.frontmatter) ?? {}) as Record<string, unknown>;
+			const str = (k: string) => (typeof fm[k] === "string" || typeof fm[k] === "number" ? String(fm[k]).trim() : "");
+			return { id: cleanId(str(WEAVE_ID_KEY)) || undefined, tag: str(WEAVE_TAG_KEY).replace(/^#/, "") || undefined };
+		} catch {
+			return {}; // properties that can't be read
+		}
 	}
 
 	/** Two links in a weave's note are the same note if they resolve to the same file. */
@@ -659,7 +710,7 @@ export default class YarnPlugin extends Plugin {
 	}
 
 	/** All tags on a note exactly as Obsidian sees them, without "#". */
-	private rawTags(id: string): string[] {
+	rawTags(id: string): string[] {
 		const f = this.file(id);
 		const cache = f ? this.app.metadataCache.getFileCache(f) : null;
 		return ((cache && getAllTags(cache)) ?? []).map((t) => t.replace(/^#/, "")).filter(Boolean);
@@ -969,6 +1020,8 @@ class YarnView extends ItemView {
 			},
 			setChromeHidden: (hidden) => p.setChromeHidden(hidden),
 			bottomInset: () => p.bottomInset(),
+			// Desktop has Obsidian's own icon in the status bar; on phones and tablets it is tucked in the sidebar.
+			syncStatus: () => (Platform.isMobile ? readSyncStatus(this.app) : null),
 			index: p.searchIndex,
 			setLayout: (layout) => {
 				p.settings.layout = layout;
@@ -1039,6 +1092,7 @@ class WeaveView extends ItemView {
 			this.weave?.openFind();
 			return false;
 		});
+		if (plugin.floating) this.addAction(FLOAT_ICON, "Float this thread on top of other apps", () => this.file && void plugin.floating?.open(this.file, true));
 	}
 
 	getViewType(): string {
@@ -1101,8 +1155,15 @@ class WeaveView extends ItemView {
 		const file = this.file;
 		if (!file) return;
 		const p = this.plugin;
-		const { model, dirty } = this.read(await this.app.vault.read(file));
+		const text = await this.app.vault.read(file);
+		const { model, dirty } = this.read(text);
+		this.own = p.weaveOwn(text);
+		const view = this;
 		const host: WeaveHost = {
+			get own() {
+				return view.own;
+			},
+			setOwn: (own) => this.setOwn(own),
 			title: file.basename,
 			info: (link) => {
 				const d = this.dest(link);
@@ -1149,6 +1210,19 @@ class WeaveView extends ItemView {
 					},
 			snip: (link, m) => this.snip(link, m),
 			addNote: (place) => this.addNote(place),
+			pickNote: async (have) => {
+				const keyOf = p.weaveKey(file);
+				const here = new Map(have.map((l) => [keyOf(l), l]));
+				const f = await new NotePicker(this.app, p, file, (d) => here.has(d.path)).pick();
+				return f && { link: this.app.metadataCache.fileToLinktext(f, file.path, true), here: here.get(f.path) };
+			},
+			linkNotes: (links, m) => this.linkNotes(links, m),
+			pickTagged: async (from, have) => {
+				const link = (f: TFile) => this.app.metadataCache.fileToLinktext(f, file.path, true);
+				const got = await new TaggedPicker(this.app, p, file, from, new Set(have.map(p.weaveKey(file)))).pick();
+				return got && { id: got.id, tag: got.tag, links: got.add.map(link), here: got.here.map(link) };
+			},
+			stamp: (links, id) => this.stamp(links, id),
 			get fabColor() {
 				return p.settings.fabColor;
 			},
@@ -1250,6 +1324,86 @@ class WeaveView extends ItemView {
 		return model;
 	}
 
+	/** Link notes the vault already has in this note and write the weave with them, in one go. Returns how to undo that. */
+	private async linkNotes(links: string[], model: WeaveModel): Promise<((m: WeaveModel) => Promise<void>) | null> {
+		const file = this.file;
+		if (!file) return null;
+		window.clearTimeout(this.saveTimer);
+		this.pendingModel = null;
+		const body = serializeWeave(model);
+		let before = "", after = "";
+		await this.app.vault.process(file, (text) => {
+			before = text;
+			const heading = this.plugin.settings.weave.addHeading ?? "";
+			after = replaceBlock(links.reduce((t, l) => addLink(t, l, heading), text), body);
+			return after;
+		});
+		this.lastBody = body;
+		return async (m) => {
+			if (this.file !== file) return;
+			window.clearTimeout(this.saveTimer);
+			this.pendingModel = null;
+			const back = serializeWeave(m);
+			await this.app.vault.process(file, (now) => unaddLink(now, before, after, links, back));
+			this.lastBody = back;
+		};
+	}
+
+	private own: { id?: string; tag?: string } = {};
+	/** Keep the weave's ID and tag in this note's properties. */
+	private async setOwn(own: { id?: string; tag?: string }): Promise<void> {
+		const file = this.file;
+		if (!file) return;
+		await this.app.fileManager.processFrontMatter(file, (fm) => {
+			for (const [k, v] of [[WEAVE_ID_KEY, own.id], [WEAVE_TAG_KEY, own.tag]] as const)
+				if (v) fm[k] = v;
+				else delete fm[k];
+		});
+		this.own = own;
+	}
+
+	/**
+	 * Give each note the property `<id>_triaged` with today's date, unless it has one. The notes keep their modified
+	 * time, as when a card is coloured. A note whose properties can't be read is left alone and counted.
+	 */
+	private async stamp(links: string[], id: string): Promise<{ failed: number; undo: () => Promise<void> }> {
+		const now = new Date(), two = (n: number) => String(n).padStart(2, "0");
+		const today = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+		const name = triagedKey(id);
+		const write = (f: TFile, fn: (fm: Record<string, unknown>) => void) =>
+			this.app.fileManager.processFrontMatter(f, fn, { mtime: f.stat.mtime });
+		const undo: Array<() => Promise<void>> = [];
+		let failed = 0;
+		for (const link of links) {
+			const f = this.dest(link);
+			if (!f) continue; // a link to a note not written yet
+			try {
+				await write(f, (fm) => {
+					const key = Object.keys(fm).find((k) => k.toLowerCase() === name.toLowerCase()) ?? name;
+					const had = key in fm, was = fm[key];
+					if (was) return;
+					fm[key] = today;
+					undo.push(() =>
+						write(f, (cur) => {
+							if (cur[key] !== today) return; // changed by hand since
+							if (had) cur[key] = was;
+							else delete cur[key];
+						}),
+					);
+				});
+			} catch (e) {
+				console.error("Yarn: could not mark", f.path, e);
+				failed++;
+			}
+		}
+		return {
+			failed,
+			undo: async () => {
+				for (const u of undo) await u();
+			},
+		};
+	}
+
 	/** The note was modified: by us (ignored), or by the user or a sync (links may have come or gone). */
 	sourceChanged(): void {
 		window.clearTimeout(this.reloadTimer);
@@ -1260,7 +1414,10 @@ class WeaveView extends ItemView {
 		if (!file || !weave) return;
 		if (weave.busy || this.pendingModel) return this.sourceChanged();
 		const before = serializeWeave(weave.model);
-		const { model, dirty } = this.read(await this.app.vault.read(file));
+		const text = await this.app.vault.read(file);
+		this.own = this.plugin.weaveOwn(text);
+		weave.syncId();
+		const { model, dirty } = this.read(text);
 		if (serializeWeave(model) === before) return;
 		weave.setModel(model);
 		if (dirty) this.queueSave(model);
@@ -1645,6 +1802,20 @@ class YarnSettingTab extends PluginSettingTab {
 			.setName("Keep the thread centred")
 			.setDesc("With lanes on one side only, the scenes move sideways into the free margin so the thread sits in the middle of the window. No lane gets narrower; with no margin to spare (a phone, or the Wide setting on a small window) nothing moves.")
 			.addToggle((t) => t.setValue(!!w.centerThread).onChange(async (v) => ((w.centerThread = v), await saveWeave())));
+
+		if (this.plugin.floating) {
+			new Setting(containerEl).setName("Floating window").setDesc("Keeps a note, or the thread of a weave, in a small window on top of other apps.").setHeading();
+			let key = s.floatKey;
+			new Setting(containerEl)
+				.setName("Shortcut to and from the floating window")
+				.setDesc("Works in every app while the window is open: once to go to it, again to go back to what you were writing in. Written like Ctrl+Shift+Y or Ctrl+Alt+Space. Leave it empty for none.")
+				.addText((t) => t.setValue(key).onChange((v) => (key = v)))
+				.addButton((b) => b.setButtonText("Use").onClick(async () => {
+					s.floatKey = key.trim();
+					await this.plugin.saveSettings();
+					if (this.plugin.floating?.bindKey()) new Notice("Shortcut saved.");
+				}));
+		}
 
 		containerEl.createEl("p", {
 			cls: "setting-item-description",

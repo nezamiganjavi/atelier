@@ -21,6 +21,8 @@ export interface WScene {
 	beats: WBeat[];
 	/** Folded shut on the board. Kept in the note so it stays that way when the weave is reopened. */
 	collapsed?: boolean;
+	/** Lines of the scene that this version doesn't know, kept as they are. */
+	extra?: string[];
 }
 export interface WLane {
 	id: string;
@@ -34,6 +36,8 @@ export interface WeaveModel {
 	/** Linked notes that have not been placed in a scene yet. */
 	basket: WItem[];
 	scenes: WScene[];
+	/** Lines at the top of the block that this version doesn't know (a newer Yarn's, say): kept as they are. */
+	extra?: string[];
 }
 export interface WeaveDefaults {
 	left: string;
@@ -147,7 +151,12 @@ export function parseWeave(body: string, d: WeaveDefaults): WeaveModel {
 			continue;
 		}
 		const link = first(raw);
-		if (!link) continue;
+		if (!link) {
+			// not ours to drop: it goes back at the top of the scene (or of the block) on saving
+			const at = scene ?? m;
+			(at.extra = at.extra ?? []).push(raw);
+			continue;
+		}
 		const item = newItem(link);
 		if (/\]\][ \t]*\(hidden\)\s*$/i.test(raw)) item.hidden = true;
 		const indented = /^\s+/.test(raw);
@@ -166,14 +175,35 @@ export function parseWeave(body: string, d: WeaveDefaults): WeaveModel {
 	return m;
 }
 
+/** A weave ID as it can stand in a property name: letters, digits, - and _. */
+export function cleanId(s: string): string {
+	return s.normalize("NFD").replace(/\p{M}/gu, "").trim().replace(/\s+/g, "_").replace(/[^\p{L}\p{N}_-]/gu, "").replace(/_triaged$/i, "");
+}
+
+/** The property that marks a note as already taken in by the weave with this ID. */
+export const triagedKey = (id: string): string => `${id}_triaged`;
+
+/** An ID to propose for a weave: the first letters of its name's main words, or the start of a one-word name; numbered when `taken`. */
+export function proposeId(title: string, taken: (id: string) => boolean): string {
+	const words = title.split(/[\s_-]+/).map((w) => cleanId(w).toLowerCase()).filter(Boolean);
+	const main = words.filter((w) => !/^(a|an|the|of|by|and|in|on|at|to|for|with|de|la|le|les|du|des|et)$/.test(w));
+	const use = main.length ? main : words;
+	const base = (use.length > 1 ? use.slice(0, 4).map((w) => Array.from(w)[0]).join("") : Array.from(use[0] ?? "").slice(0, 3).join("")) || "weave";
+	let id = base;
+	for (let n = 2; taken(id); n++) id = base + n;
+	return id;
+}
+
 export function serializeWeave(m: WeaveModel): string {
 	const l = (it: WItem) => `[[${it.link}]]` + (it.hidden ? " (hidden)" : "");
 	const list = (side: "L" | "R") => m.lanes.filter((x) => x.side === side).map((x) => x.name.replace(/,/g, " ")).join(", ");
 	const out = [`left: ${list("L")}`, `thread: ${m.thread}`, `right: ${list("R")}`];
+	out.push(...(m.extra ?? []));
 	for (const it of m.basket) out.push(`~ ${l(it)}`);
 	for (const sc of m.scenes) {
 		out.push("", `## ${sc.name}`);
 		if (sc.collapsed) out.push("collapsed: yes");
+		out.push(...(sc.extra ?? []));
 		for (const b of sc.beats) {
 			out.push(`- ${l(b.item)}`);
 			for (const lane of m.lanes) for (const it of b.sides[lane.id] ?? []) out.push(`    - (${lane.name.replace(/[()]/g, "")}) ${l(it)}`);
@@ -385,6 +415,31 @@ export function uncutLinks(now: string, before: string, after: string, links: st
 }
 
 // ---------- adding a link to the note ----------
+
+/**
+ * Take back links that `addLink` added: if the note outside the weave block is still as the add left it, return
+ * it to how it was before (a heading made for the link goes too). If it was edited since, only the list lines that
+ * were added are removed, those that are still there. The block is set to `body` either way.
+ */
+export function unaddLink(now: string, before: string, after: string, links: string[], body: string): string {
+	const outside = (t: string) => {
+		const b = findBlock(t);
+		return b ? t.slice(0, b.start) + "\u0000" + t.slice(b.end) : t;
+	};
+	if (outside(now) === outside(after)) return replaceBlock(before, body);
+	const lines = now.split("\n");
+	const left = new Set(links.map((l) => `- [[${l}]]`));
+	const fenced: boolean[] = [];
+	let fence = false;
+	for (const l of lines) {
+		const mark = /^\s*(```|~~~)/.test(l);
+		fenced.push(fence || mark);
+		if (mark) fence = !fence;
+	}
+	// from the end, where they were added; one line for each
+	for (let i = lines.length - 1; i >= 0; i--) if (!fenced[i] && left.delete(lines[i].replace(/\s+$/, ""))) lines.splice(i, 1);
+	return replaceBlock(lines.join("\n"), body);
+}
 
 /**
  * Add a link to a new note as a list item: at the end of the note, or, when `heading` is given, at the end of

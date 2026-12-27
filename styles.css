@@ -93,6 +93,56 @@
 	background: var(--background-modifier-hover);
 }
 
+/* What Obsidian Sync is doing, in the colours of Obsidian's own status icon. */
+.yarn-sync-dot {
+	display: none;
+	flex: none;
+	box-sizing: border-box;
+	width: 7px;
+	height: 7px;
+	margin: 0 6px;
+	border-radius: 50%;
+	background: var(--yarn-sync);
+	pointer-events: none;
+	transition: background-color 300ms ease;
+}
+
+.yarn-sync-dot[data-status] {
+	display: block;
+	--yarn-sync: var(--color-red, #e93147);
+}
+
+.yarn-sync-dot[data-status="synced"] {
+	--yarn-sync: var(--color-green, #08b94e);
+}
+
+.yarn-sync-dot[data-status="syncing"],
+.yarn-sync-dot[data-status="paused"] {
+	--yarn-sync: var(--color-purple, #7852ee);
+}
+
+.yarn-sync-dot[data-status="syncing"] {
+	animation: yarn-sync-breathe 1.8s ease-in-out infinite;
+}
+
+/* Paused is purple in Obsidian too, so an open ring tells it apart. */
+.yarn-sync-dot[data-status="paused"] {
+	background: transparent;
+	border: 1.5px solid var(--yarn-sync);
+}
+
+@keyframes yarn-sync-breathe {
+	50% {
+		opacity: 0.4;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.yarn-sync-dot[data-status="syncing"] {
+		animation: none;
+	}
+}
+
 /* ---------- grid ---------- */
 
 .yarn-scroller {
@@ -378,6 +428,16 @@ body.yarn-system-font .yarn-root {
 	box-shadow: 0 3px 6px rgba(0, 0, 0, 0.2), 0 8px 20px rgba(0, 0, 0, 0.18);
 	cursor: pointer;
 	-webkit-tap-highlight-color: transparent;
+}
+
+/* Obsidian's native phone interface (1.16) floats its own + in this corner, drawn over the page.
+   On a foldable iPhone its buttons sit in a side bar instead (has-native-bar), so ours stays. */
+body.is-phone.has-native-chrome:not(.has-native-bar) .yarn-root .yarn-fab {
+	display: none;
+}
+/* The list only has to clear Obsidian's bar, not a + of ours above it. */
+body.is-phone.has-native-chrome:not(.has-native-bar) .yarn-root .yarn-scroller {
+	padding-bottom: calc(24px + var(--yarn-bottom-lift) + env(safe-area-inset-bottom, 0px));
 }
 
 .yarn-root .yarn-fab:active {
@@ -1045,6 +1105,62 @@ body.yarn-chrome-hidden .yw-root .yw-bar {
 	-webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 	mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 }
+
+/* ================= the floating window (desktop) ================= */
+/* One slim bar replaces Obsidian's title bar, tab strip and note header. */
+body[data-yarn-window] { --yf-bar: 34px; display: flex; flex-direction: column; }
+body[data-yarn-window] > .yf-bar {
+  flex: none; height: var(--yf-bar); display: flex; align-items: center; gap: 2px; padding: 0 6px 0 14px;
+  background: var(--background-primary); color: var(--text-muted); -webkit-app-region: drag; user-select: none;
+}
+body[data-yarn-window] > .app-container { flex: 1; min-height: 0; height: auto; }
+body[data-yarn-window] > .titlebar { display: none; }
+body[data-yarn-window] .view-header { display: none; }
+body[data-yarn-window] .workspace-tab-header-container { display: none; }
+/* a link opened in a new tab needs the strip to get back from */
+body[data-yarn-window] .workspace-tab-header-container:has(.workspace-tab-header + .workspace-tab-header) { display: flex; padding-inline: 8px; }
+.yf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-small); font-weight: var(--font-medium); }
+.yf-bar .yf-btn {
+  -webkit-app-region: no-drag; flex: none; width: 26px; height: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  background: none; box-shadow: none; border: 0; border-radius: 7px; color: var(--text-faint); transition: background 120ms, color 120ms;
+}
+.yf-bar .yf-btn:first-child { margin-left: -8px; margin-right: 2px; }
+.yf-bar .yf-btn:hover:not(:disabled) { background: var(--background-modifier-hover); color: var(--text-normal); }
+.yf-bar .yf-btn:disabled { opacity: .4; }
+.yf-bar .yf-btn.is-on { color: var(--interactive-accent); }
+.yf-bar .yf-btn.is-on svg { fill: currentColor; }
+.yf-bar .yf-btn svg { width: 15px; height: 15px; }
+
+/* the note itself: the same editor, with less room around the text */
+body[data-yarn-window] .markdown-source-view.mod-cm6 .cm-scroller, body[data-yarn-window] .markdown-preview-view { padding: 6px 16px 24px; }
+body[data-yarn-window] { --file-margins: 6px 16px; --inline-title-size: 1.25em; }
+
+/* the thread */
+.workspace-leaf-content[data-type="yarn-thread"] .view-content.yf-thread { padding: 2px 8px 20px; overflow-y: auto; background: var(--background-primary); }
+.yf-thread button { height: auto; background: none; box-shadow: none; border: 0; text-align: left; font: inherit; color: inherit; white-space: normal; }
+.yf-thread .yf-scene-head {
+  position: sticky; top: -2px; z-index: 1; width: 100%; display: flex; align-items: center; justify-content: flex-start; gap: 6px; padding: 8px 8px 6px;
+  border-radius: 0; background: var(--background-primary); color: var(--text-muted); font-size: var(--font-ui-small); font-weight: var(--font-semibold);
+}
+.yf-fold { display: inline-flex; color: var(--text-faint); transition: transform 140ms; }
+.yf-fold svg { width: 14px; height: 14px; }
+.yf-scene.is-folded .yf-fold { transform: rotate(-90deg); }
+.yf-scene.is-folded .yf-row { display: none; }
+.yf-thread .yf-row { position: relative; width: 100%; display: block; padding: 8px 28px 9px 28px; border-radius: 10px; transition: background 120ms; }
+.yf-thread .yf-row:hover:not(:disabled) { background: var(--background-modifier-hover); }
+.yf-thread .yf-row.is-last { background: var(--background-secondary); }
+.yf-thread button:focus-visible, .yf-bar .yf-btn:focus-visible { box-shadow: inset 0 0 0 2px var(--background-modifier-border-focus); }
+.yf-title { display: block; font-size: var(--font-ui-medium); font-weight: var(--font-semibold); line-height: 1.35; color: var(--text-normal); }
+.yf-text { margin-top: 2px; font-size: var(--font-ui-small); line-height: 1.5; color: var(--text-muted); white-space: pre-line; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.yf-n { position: absolute; right: 10px; top: 10px; font-size: var(--font-ui-smaller); color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.yf-thread .yf-side { padding-left: 46px; }
+.yf-side .yf-title { font-size: var(--font-ui-small); font-weight: var(--font-medium); }
+.yf-side .yf-text { -webkit-line-clamp: 2; }
+.yf-lane { display: block; font-size: var(--font-ui-smaller); color: var(--text-faint); }
+.yf-empty { padding: 24px 16px; color: var(--text-muted); font-size: var(--font-ui-small); }
+@media (prefers-reduced-motion: reduce) { .yf-fold, .yf-row, .yf-btn { transition: none !important; } }
+/* an edge of its own, so a white note does not melt into a white page behind it */
+body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index: 9999; pointer-events: none; border: 1px solid var(--background-modifier-border); }
 
 /* ================= Weaves ================= */
 /* Generated from the Weaves prototype; class names are prefixed "yw-" and everything is scoped to .yw-root. */
@@ -2466,14 +2582,14 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 }
 
 /* ---------- weave: the board's floating + (a new note in the scene in view) ---------- */
-.yw-root .yw-wrap { position: relative; }
+.yw-root .yw-wrap { position: relative; --fab-size: 60px; --fab-bottom: calc(20px + var(--yw-inset) + env(safe-area-inset-bottom, 0px)); }
+.yw-root:has(> .yw-shelf.yw-bottom) .yw-wrap { --fab-bottom: 20px; }
 .yw-root .yw-fab {
-	position: absolute; right: 18px; bottom: calc(20px + var(--yw-inset) + env(safe-area-inset-bottom, 0px)); z-index: 6;
+	position: absolute; right: 18px; bottom: var(--fab-bottom); z-index: 7;
 	display: flex; align-items: center; justify-content: center; width: 60px; height: 60px; padding: 0; border: none; border-radius: 18px;
 	background: var(--accent); color: var(--on-accent); box-shadow: 0 3px 6px rgba(0, 0, 0, .2), 0 8px 20px rgba(0, 0, 0, .18);
 	cursor: pointer; -webkit-tap-highlight-color: transparent; transition: bottom 150ms ease, transform 120ms ease, box-shadow 120ms ease, opacity 160ms ease;
 }
-.yw-root:has(> .yw-shelf.yw-bottom) .yw-fab { bottom: 20px; }
 .yw-root .yw-fab:active { transform: scale(.94); }
 /* out of the way while Options is open or a note is being carried */
 .yw-root .yw-wrap:has(> .yw-panel:not([hidden])) > .yw-fab, .yw-root.yw-is-dragging .yw-fab { opacity: 0; pointer-events: none; transform: scale(.9); }
@@ -2488,3 +2604,62 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 	.yw-root.yw-root[data-skin="resonance"] .yw-fab:hover svg { transform: rotate(90deg); }
 }
 .yw-root.yw-root[data-skin="resonance"] .yw-fab:active { transform: translateY(1px) scale(.96); box-shadow: var(--yg-well), 0 0 0 1px var(--yg-edge); background-color: var(--yg-ground); }
+
+/* the + unfolds into its options, as Obsidian's own + does on phones; the + turns into a round × */
+.yw-root.yw-root[data-skin="resonance"] .yw-wrap { --fab-size: 56px; }
+.yw-root .yw-fab { transition: bottom 150ms ease, transform 120ms ease, box-shadow 120ms ease, opacity 160ms ease, border-radius 220ms ease; }
+.yw-root .yw-fab svg { transition: transform 220ms cubic-bezier(.2, .9, .25, 1); }
+.yw-root .yw-is-plus > .yw-fab { border-radius: 50%; }
+.yw-root.yw-root .yw-wrap.yw-is-plus > .yw-fab.yw-fab svg { transform: rotate(45deg); }
+.yw-root .yw-plus-scrim { position: absolute; inset: 0; z-index: 6; display: none; }
+.yw-root .yw-is-plus > .yw-plus-scrim { display: block; }
+.yw-root .yw-plus-menu {
+	position: absolute; right: 18px; bottom: calc(var(--fab-bottom) + var(--fab-size) + 10px); z-index: 7;
+	display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none;
+}
+.yw-root .yw-is-plus > .yw-plus-menu { pointer-events: auto; }
+.yw-root button.yw-plus-item {
+	display: flex; align-items: center; gap: 12px; height: 52px; margin: 0; padding: 0 24px 0 20px; border: 0; border-radius: 999px;
+	background: color-mix(in srgb, var(--fab, var(--accent)) 20%, var(--card)); color: var(--fg);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, .14), 0 6px 16px rgba(0, 0, 0, .1); font: 500 16px/1 var(--ui); white-space: nowrap;
+	cursor: pointer; -webkit-tap-highlight-color: transparent;
+	opacity: 0; visibility: hidden; transform: translateY(18px) scale(.7); transform-origin: 100% 100%;
+	transition: opacity 110ms ease, transform 140ms ease, visibility 0s 140ms, background-color 120ms ease;
+}
+.yw-root .yw-is-plus > .yw-plus-menu > .yw-plus-item {
+	opacity: 1; visibility: visible; transform: none;
+	transition: opacity 140ms ease calc(var(--i) * 35ms), transform 260ms cubic-bezier(.2, 1.2, .35, 1) calc(var(--i) * 35ms), visibility 0s, background-color 120ms ease;
+}
+.yw-root .yw-plus-item svg { flex: none; width: 21px; height: 21px; }
+@media (hover: hover) { .yw-root button.yw-plus-item:hover { background: color-mix(in srgb, var(--fab, var(--accent)) 32%, var(--card)); } }
+.yw-root button.yw-plus-item:active { background: color-mix(in srgb, var(--fab, var(--accent)) 38%, var(--card)); }
+.yw-root button.yw-plus-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Resonance: white pills that hover on the same light as the + */
+.yw-root.yw-root[data-skin="resonance"] button.yw-plus-item {
+	height: 48px; background: var(--yg-surface); color: var(--yg-ink);
+	box-shadow: -3px -3px 9px var(--yg-hi), 0 0 0 1px var(--yg-edge), 0 1px 2px var(--yg-contact), -8px 10px 24px -8px color-mix(in oklab, var(--yg-g1) 65%, transparent), 8px 12px 26px -8px color-mix(in oklab, var(--yg-g2) 65%, transparent);
+}
+.yw-root.yw-root[data-skin="resonance"] .yw-plus-item svg { color: var(--yg-accent); }
+@media (hover: hover) { .yw-root.yw-root[data-skin="resonance"] button.yw-plus-item:hover { background: color-mix(in oklab, var(--yg-accent) 7%, var(--yg-surface)); } }
+.yw-root.yw-root[data-skin="resonance"] button.yw-plus-item:active { background: var(--yg-ground); box-shadow: var(--yg-well), 0 0 0 1px var(--yg-edge); }
+@media (prefers-reduced-motion: reduce) { .yw-root .yw-wrap > .yw-plus-menu > .yw-plus-item, .yw-root .yw-wrap > .yw-fab svg { transition: none; } }
+/* options go with the + when it steps aside */
+.yw-root .yw-wrap:has(> .yw-panel:not([hidden])) > .yw-plus-menu, .yw-root.yw-is-dragging .yw-plus-menu { display: none; }
+
+/* ---------- picking a note of the vault for a weave ---------- */
+.yarn-pick-title { display: flex; align-items: baseline; gap: 8px; }
+.yarn-pick-title > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.yarn-pick-here { flex: none; margin-left: auto; font-size: var(--font-ui-smaller, 12px); color: var(--text-muted); }
+.yarn-pick-text { font-size: var(--font-ui-smaller, 12px); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.yarn-pick-text:empty { display: none; }
+
+/* ---------- adding notes from a tag: a list to tick ---------- */
+.yarn-tagged .modal-content { display: flex; flex-direction: column; min-height: 0; }
+.yarn-tagged-head { display: flex; justify-content: flex-end; margin: 4px 0; min-height: 28px; }
+.yarn-tagged-list { flex: 1 1 auto; min-height: 120px; max-height: 46vh; overflow-y: auto; border-top: 1px solid var(--background-modifier-border); border-bottom: 1px solid var(--background-modifier-border); }
+.yarn-tagged-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 4px; cursor: pointer; }
+.yarn-tagged-row + .yarn-tagged-row { border-top: 1px solid var(--background-modifier-border); }
+.yarn-tagged-row input[type="checkbox"] { flex: none; margin: 3px 0 0; }
+.yarn-tagged-text { flex: 1; min-width: 0; }
+.yarn-tagged-title { overflow-wrap: anywhere; line-height: 1.35; }
+.yarn-tagged-none { padding: 24px 4px; color: var(--text-muted); text-align: center; }

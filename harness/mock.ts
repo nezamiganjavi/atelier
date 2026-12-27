@@ -46,6 +46,10 @@ const NOTES: Array<{ title: string; body: string; style?: NoteStyle }> = [
 	{ title: "Ideas", body: "App that turns voice memos into checklists\nBoard game about tide pools", style: { wallpaper: "confetti", color: "blossom" } },
 	{ title: "Untitled", body: "" },
 	{ title: "Movie night", body: "- [x] Arrival\n- [ ] Paterson\n- [ ] Columbus", style: { wallpaper: "aurora" } },
+	// search ranking: an exact title should come before notes that only mention the words (and accents fold)
+	{ title: "Milad's Mistakes", body: "He is scared of loving her more than she loves him." },
+	{ title: "More Milad", body: "It was only after Lalka was gone that I finished falling in love." },
+	{ title: "More Milād", body: "When I fell in love, that's when I found out it was God that had painted women." },
 ];
 
 const params = new URLSearchParams(location.search);
@@ -108,6 +112,8 @@ const host: BoardHost = {
 		this.chromeHidden = h;
 		log("chrome hidden: " + h);
 	},
+	// ?sync=synced|syncing|paused|error|disconnected; window.sync = "…" then board.updateSync() changes it live.
+	syncStatus: () => (window as any).sync ?? params.get("sync"),
 	bottomInset: () => Number(params.get("inset") ?? 0),
 };
 

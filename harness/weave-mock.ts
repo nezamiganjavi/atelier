@@ -2,7 +2,7 @@
 // seed / parse / reconcile / save path as in Obsidian. Not shipped in the plugin.
 import { Weave, WeaveHost, WeaveUi } from "../src/weave";
 import { attachFeel } from "../src/feel";
-import { addLink, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, uncutLinks, WItem, WeaveModel } from "../src/weavemodel";
+import { addLink, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, uncutLinks, WItem, WeaveModel } from "../src/weavemodel";
 
 const BODIES: Record<string, string> = {
 	"He arrives early": "Walks the block twice. Buys a newspaper he can't read.",
@@ -54,6 +54,9 @@ const save = (m: WeaveModel) => {
 	log("saved " + new Date().toLocaleTimeString());
 };
 
+/** Notes marked as taken in, as "note id". */
+const stamps = new Set<string>();
+
 const host: WeaveHost = {
 	title: "A Portrait of Lalka by Milād",
 	info: (link) => ({ title: /^\d{4}-/.test(link) ? "" : link, missing: !(link in BODIES) }),
@@ -101,6 +104,30 @@ const host: WeaveHost = {
 		log("new note " + name);
 		return m;
 	},
+	// ?pick=Name: the note the picker "chooses"
+	pickNote: async (have) => {
+		const link = params.get("pick") ?? "The ferry home";
+		BODIES[link] ??= "The last one. They stand outside though it is cold.";
+		return { link, here: have.find((l) => keyOf(l) === keyOf(link)) };
+	},
+	// ?pick= stands in here too: three tagged notes, all ticked
+	pickTagged: async (from) => ({ id: from.id ?? "lom", tag: from.tag ?? "Stories/lalka", links: ["Tagged one", "Tagged two", "Tagged three"].map((n) => ((BODIES[n] ??= "From the tag."), n)), here: ["The bill"] }),
+	own: {},
+	setOwn: async (own) => void (host.own = own),
+	stamp: async (links, id) => {
+		const fresh = links.filter((l) => !stamps.has(l + " " + id));
+		for (const l of fresh) stamps.add(l + " " + id);
+		return { failed: 0, undo: async () => fresh.forEach((l) => stamps.delete(l + " " + id)) };
+	},
+	linkNotes: async (links, m) => {
+		const before = note;
+		const after = (note = replaceBlock(links.reduce((t, l) => addLink(t, l, params.get("heading") ?? ""), note), serializeWeave(m)));
+		log("linked " + links.join(", "));
+		return async (back) => {
+			note = unaddLink(note, before, after, links, serializeWeave(back));
+			log("unlinked " + links.join(", "));
+		};
+	},
 	ui,
 	flags: { ...(params.get("bmin") ? { "basket:closed": true } : {}), ...(params.get("hide") ? { "sides:hidden": true } : {}) },
 	saveUi: () => log("ui saved"),
@@ -119,6 +146,7 @@ const weave = new Weave(document.getElementById("app") as HTMLElement, host, fir
 Object.assign(window, {
 	weave,
 	getNote: () => note,
+	stamps,
 	/** Simulate editing the note outside the board, e.g. `editNote(n => n.replace("[[Tram bell]]", ""))`. */
 	editNote: (fn: (n: string) => string) => {
 		note = fn(note);

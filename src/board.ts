@@ -1,8 +1,9 @@
 // The card board itself. Plain DOM only, so it can be mounted both inside Obsidian
 // and in a browser test harness with a mock vault.
 
-import { buildPreview, isPlaceholderTitle, Preview } from "./preview";
+import { buildPreview, foldSearch, isPlaceholderTitle, Preview } from "./preview";
 import { SearchIndex } from "./searchindex";
+import type { SyncStatus } from "./syncstatus";
 import { COLORS, WALLPAPERS, contrastInk, resolveColor, wallpaperById, wallpaperImageLink } from "./palette";
 
 export interface NoteRef {
@@ -63,6 +64,8 @@ export interface BoardHost {
 	setChromeHidden?(hidden: boolean): void;
 	/** Optional: pixels at the bottom of the screen covered by floating app UI. */
 	bottomInset?(): number;
+	/** Optional: what Obsidian Sync is doing, shown as a dot in the search bar; null shows nothing. */
+	syncStatus?(): SyncStatus | null;
 	/** Optional: a search index that outlives this board (the plugin's); otherwise the board keeps its own. */
 	index?: SearchIndex;
 }
@@ -88,6 +91,14 @@ interface CachedPreview {
 	mtime: number;
 	preview: Preview;
 }
+
+const SYNC_LABELS: Record<SyncStatus, string> = {
+	synced: "Synced",
+	syncing: "Syncing",
+	paused: "Sync paused",
+	error: "Sync error",
+	disconnected: "Sync not connected",
+};
 
 const BATCH = 24;
 /** Search words that mean "notes without any tags". */
@@ -125,6 +136,7 @@ export class Board {
 	private statusEl!: HTMLElement;
 	private input!: HTMLInputElement;
 	private clearBtn!: HTMLElement;
+	private syncDot!: HTMLElement;
 	private layoutBtn!: HTMLElement;
 	private sheet: HTMLElement | null = null;
 	private fab!: HTMLElement;
@@ -266,6 +278,20 @@ export class Board {
 		this.root.style.setProperty("--yarn-bottom-lift", lift + "px");
 	}
 
+	/** Show what Sync is doing now. Called for every step of a sync, so it only touches the page on a change. */
+	updateSync(): void {
+		const status = this.host.syncStatus?.() ?? null;
+		const dot = this.syncDot;
+		if ((dot.dataset.status ?? null) === status) return;
+		if (status) {
+			dot.dataset.status = status;
+			dot.setAttribute("aria-label", SYNC_LABELS[status]);
+		} else {
+			delete dot.dataset.status;
+			dot.removeAttribute("aria-label");
+		}
+	}
+
 	/** Re-read the + button colour from settings. */
 	applyFabColor(): void {
 		const c = (this.host.fabColor || "").trim();
@@ -335,6 +361,9 @@ export class Board {
 			this.updateClear();
 			void this.applyFilter(BATCH);
 		});
+		this.syncDot = el("span", "yarn-sync-dot", bar);
+		this.syncDot.setAttribute("role", "img");
+		this.updateSync();
 		this.layoutBtn = el("button", "yarn-icon-btn yarn-layout-btn", bar);
 		this.layoutBtn.addEventListener("click", () => {
 			this.host.setLayout(this.host.layout === "grid" ? "list" : "grid");
@@ -646,8 +675,8 @@ export class Board {
 	/** The notes matching the query, using whatever text the index has (titles for the rest). */
 	private matches(q: string): NoteRef[] {
 		const terms = q.split(/\s+/).filter(Boolean);
-		return this.all.filter((n) => {
-			const text = this.index.text(n) ?? n.title.toLowerCase();
+		const found = this.all.filter((n) => {
+			const text = this.index.text(n) ?? foldSearch(n.title);
 			return terms.every((term) => {
 				// "-word" / "-#tag" excludes notes that match.
 				const negate = term.length > 1 && term.startsWith("-");
@@ -663,10 +692,30 @@ export class Board {
 						const tag = g.toLowerCase();
 						return tag === want || tag.startsWith(want + "/");
 					});
-				} else hit = text.includes(t);
+				} else hit = text.includes(foldSearch(t));
 				return negate ? !hit : hit;
 			});
 		});
+		return this.rank(found, terms);
+	}
+
+	/**
+	 * Notes whose title is what was typed come first, then titles that start with it, contain it, or hold
+	 * every word of it; notes that match only in their text follow. Within each group the board's order stays.
+	 */
+	private rank(found: NoteRef[], terms: string[]): NoteRef[] {
+		const words = terms.filter((t) => !t.startsWith("-") && !t.startsWith("#") && !UNTAGGED.has(t)).map(foldSearch);
+		if (!words.length) return found;
+		const phrase = words.join(" ");
+		const tier = (n: NoteRef) => {
+			const t = foldSearch(n.title).replace(/\s+/g, " ").trim();
+			if (t === phrase) return 0;
+			if (t.startsWith(phrase)) return 1;
+			if (t.includes(phrase)) return 2;
+			return words.every((w) => t.includes(w)) ? 3 : 4;
+		};
+		const tiers = new Map(found.map((n) => [n, tier(n)]));
+		return found.slice().sort((a, b) => (tiers.get(a) as number) - (tiers.get(b) as number));
 	}
 
 	/** Returns true if the board was rebuilt. With an anchor, it re-centres on that note. */
