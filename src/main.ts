@@ -151,7 +151,7 @@ const DEFAULTS: YarnSettings = {
 	pullProps: false,
 	pullPropNames: "created",
 	floatKey: "Ctrl+Shift+Y",
-	weave: { skin: "snap", form: "snap", carry: "seam", density: "peek", loosePos: "bottom", looseDefaultMin: false, basketPin: "off", trayRows: "full", showNumbers: true, width: "narrow", defLeft: "Keep in mind", defThread: "Thread", defRight: "Texture" },
+	weave: { skin: "snap", form: "snap", carry: "seam", density: "peek", loosePos: "bottom", looseDefaultMin: false, basketPin: "off", timeline: true, trayRows: "full", showNumbers: true, width: "narrow", defLeft: "Keep in mind", defThread: "Thread", defRight: "Texture" },
 	weaveFlags: {},
 };
 
@@ -1770,11 +1770,11 @@ class YarnSettingTab extends PluginSettingTab {
 			.setDesc("The + button in a weave makes a new note, puts it loose in the scene you are on and links it at the end of the weave's note. Name a heading, such as “Weave Seams”, to gather those links under it instead; it is added at the end of the note when the note has none.")
 			.addText((t) => t.setPlaceholder("End of the note").setValue(w.addHeading ?? "").onChange(async (v) => ((w.addHeading = v), await this.plugin.saveSettings())));
 		new Setting(containerEl)
-			.setName("Pin the basket")
-			.setDesc("Keeps the basket in view at the top or bottom of a weave while the scenes scroll.")
+			.setName("Basket")
+			.setDesc("In the page above the scenes, or kept in view while they scroll: across the top or bottom, or as a column on the right. A phone has no room on the right, so there a Basket button beside the weave's name opens it.")
 			.addDropdown((d) =>
 				d
-					.addOptions({ off: "Not pinned", top: "Pin to top", bottom: "Pin to bottom" })
+					.addOptions({ off: "In the page", top: "Top", bottom: "Bottom", right: "Right" })
 					.setValue(w.basketPin)
 					.onChange(async (v) => ((w.basketPin = v as WeaveUi["basketPin"]), await saveWeave())),
 			);
@@ -1800,6 +1800,10 @@ class YarnSettingTab extends PluginSettingTab {
 			.setName("Loose strips start minimized")
 			.setDesc("Each scene still remembers it once you open or minimize its strip.")
 			.addToggle((t) => t.setValue(w.looseDefaultMin).onChange(async (v) => ((w.looseDefaultMin = v), await saveWeave())));
+		new Setting(containerEl)
+			.setName("Scene timeline")
+			.setDesc("Lists a weave's scenes along the bottom, with a dash for each note on the thread, lit while it is on screen. Pick a scene to go to it.")
+			.addToggle((t) => t.setValue(w.timeline !== false).onChange(async (v) => ((w.timeline = v), await saveWeave())));
 		new Setting(containerEl)
 			.setName("Weave width")
 			.setDesc("How wide the scenes may grow on a wide window. On a phone the weave always fills the screen.")

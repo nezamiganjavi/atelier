@@ -9,8 +9,12 @@ export interface WeaveUi {
 	density: "titles" | "peek";
 	loosePos: "top" | "bottom";
 	looseDefaultMin: boolean;
-	/** Keep the basket in view while the scenes scroll: at the top, at the bottom, or not at all. */
-	basketPin: "off" | "top" | "bottom";
+	/** Where the basket is: above the scenes in the page ("off"), or kept in view while they scroll, as a bar across
+	 * the top or bottom or as a column on the right. A view too narrow for the column gets a button beside the
+	 * weave's name instead, which opens the basket in the lower part of the view. */
+	basketPin: "off" | "top" | "bottom" | "right";
+	/** The bar along the bottom with every scene in it, to see where you are and jump about. On unless false. */
+	timeline?: boolean;
 	/** What an open basket or loose strip shows: all its notes, or one row that scrolls sideways. */
 	trayRows: "full" | "one";
 	/** Number the beats along the thread (1, 2, 3...). Off hides the numbers. */
@@ -195,6 +199,11 @@ function at<T>(arr: T[], k: number, shown: (x: T) => boolean): number {
 const SIDES = "sides:hidden";
 /** Per weave: the basket is closed. (The older "basket:min" meant folded to one row, which is now a setting.) */
 const BASKET_MIN = "basket:closed";
+/** Below this width (px) the weave has no room for a basket column, and its timeline shows one scene at a time. */
+const NARROW = 700;
+/** How wide a side lane without notes is drawn, against one that has some. In between is one that opened for a
+ * carried note: wide enough to hit, without pushing the thread about. The same kind of track, so one can glide into the other. */
+const THIN = "minmax(24px, 0fr)", AJAR = "minmax(112px, 0fr)", LANE = "minmax(84px, 1fr)", THREAD = "minmax(118px, 1.4fr)";
 const SVG = "http://www.w3.org/2000/svg";
 
 /** A plain line eye (open, or struck through when the lanes are hidden), drawn in currentColor. */
@@ -376,6 +385,23 @@ export class Weave {
 	private fill: ResizeObserver | null = null;
 	private centreRo: ResizeObserver | null = null;
 	private sortedEl!: HTMLElement;
+	private narrow = false;
+	private sizeRo: ResizeObserver | null = null;
+	/** Narrow view, basket on the right: the button that stands in for it, and whether the basket is open. Always closed at first. */
+	private basketBtn!: HTMLButtonElement;
+	private sheetOpen = false;
+	/** The timeline, what it was last drawn from, and what lights the notes on screen in it. */
+	private line!: HTMLElement;
+	private lineKey = "";
+	private lineIo: IntersectionObserver | null = null;
+	private lineList: HTMLElement | null = null;
+	private marks = new Map<string, HTMLElement>();
+	private lineRaf = 0;
+	/** The scene last gone to: the one "in view" until the reader scrolls on, also when it is too near the end to reach the top. */
+	private wentTo: string | null = null;
+	/** While a note is carried: the scene in the timeline it is over and since when, and the empty lane that has opened for it. */
+	private dwell: { si: number; since: number; done: boolean } | null = null;
+	private wide: { si: number; lane: string } | null = null;
 	private midCol = 0;
 	private reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -384,6 +410,7 @@ export class Weave {
 		this.state = model;
 		this.adoptOldCollapsed();
 		this.root = el("div", "root", parent);
+		this.narrow = this.isNarrow();
 		this.build();
 		this.restyle();
 	}
@@ -495,12 +522,27 @@ export class Weave {
 		this.root.style.setProperty("--yw-fab-lift", px + "px");
 	}
 
+	private isNarrow(): boolean {
+		// a view in a background tab has no size yet: go by the window, and by the view once it shows
+		return (this.root.clientWidth || window.innerWidth) < NARROW;
+	}
+	private onSize(): void {
+		if (!this.root.clientWidth || this.busy) return;
+		const narrow = this.isNarrow();
+		if (narrow === this.narrow) return;
+		this.narrow = narrow;
+		this.render(false);
+	}
+
 	destroy(): void {
 		this.ac.abort();
 		if (this.found) clearTimeout(this.found.timer);
 		this.fill?.disconnect();
 		this.centreRo?.disconnect();
+		this.sizeRo?.disconnect();
+		this.lineIo?.disconnect();
 		cancelAnimationFrame(this.raf);
+		cancelAnimationFrame(this.lineRaf);
 		if (this.press) clearTimeout(this.press.timer);
 		this.root.remove();
 	}
@@ -525,6 +567,9 @@ export class Weave {
 		fb0.setAttribute("aria-label", "Find a note in this weave");
 		fb0.title = "Find a note";
 		fb0.addEventListener("click", () => this.openFind());
+		const bb = (this.basketBtn = el("button", "btn basket-btn", bar));
+		bb.hidden = true;
+		bb.addEventListener("click", () => this.toggleBasket());
 		const tools = el("div", "tools", bar);
 		const seg = el("div", "seg", tools);
 		for (const d of ["titles", "peek"] as const) {
@@ -593,8 +638,17 @@ export class Weave {
 			this.buildPlus(wrap, fab);
 			this.applyFabColor();
 		}
+		this.line = el("nav", "line", wrap);
+		this.line.setAttribute("aria-label", "Scenes");
+		this.line.addEventListener("click", (e) => this.onLineClick(e));
+		this.line.addEventListener("scroll", () => this.lineEdges(), { passive: true });
 		this.buildPanel(wrap);
 		this.syncEye();
+		this.sizeRo = new ResizeObserver(() => {
+			this.onSize();
+			this.lineEdges();
+		});
+		this.sizeRo.observe(this.root);
 
 		for (const b of [this.board, this.shelf]) {
 			b.addEventListener("pointerdown", (e) => this.onPointerDown(e), sig);
@@ -612,10 +666,12 @@ export class Weave {
 			if (this.findBox && !this.findBox.hidden && !this.findBox.contains(t) && !this.findBtn.contains(t)) this.closeFind(false);
 			// (a tap on the board itself is taken by the scrim, so it only puts the options away)
 			if (this.plusOpen && !this.wrap.contains(t)) this.showPlus(false);
+			if (this.lineList && !this.lineList.contains(t) && !this.line.contains(t)) this.closeLineList();
 		}, sig);
 		window.addEventListener("keydown", (e) => {
 			if (e.key !== "Escape") return;
 			if (this.plusOpen) this.showPlus(false, true);
+			this.closeLineList();
 			if (this.drag) this.endDrag(true);
 			if (this.sdrag) this.endSceneDrag(true);
 		}, sig);
@@ -623,7 +679,23 @@ export class Weave {
 		// Once a note is lifted, the finger moves the note, not the page.
 		document.addEventListener("touchmove", (e) => { if ((this.drag || this.sdrag) && e.cancelable) e.preventDefault(); }, { passive: false, signal: this.ac.signal });
 		b.addEventListener("change", (e) => this.onChange(e), sig);
-		this.scroller.addEventListener("scroll", () => { if (this.drag) this.drag.dirty = true; }, { passive: true, signal: this.ac.signal });
+		this.scroller.addEventListener("scroll", () => {
+			if (this.drag) this.drag.dirty = true;
+			this.markSoon();
+		}, { passive: true, signal: this.ac.signal });
+		this.scroller.addEventListener("scrollend", () => {
+			// thrown somewhere else after all, by a change of the page
+			const e = this.wentTo && this.sceneEl(this.wentTo), v = this.scroller.getBoundingClientRect(), r = e ? e.getBoundingClientRect() : null;
+			if (this.wentTo && (!r || r.bottom < v.top || r.top > v.bottom)) {
+				this.wentTo = null;
+				this.markScene();
+			}
+		}, sig);
+		// the reader moves on from the scene they had gone to
+		for (const type of ["wheel", "touchmove", "pointerdown", "keydown"])
+			this.scroller.addEventListener(type, () => {
+				this.wentTo = null;
+			}, { passive: true, signal: this.ac.signal });
 	}
 
 	private buildPanel(wrap: HTMLElement): void {
@@ -667,6 +739,17 @@ export class Weave {
 		cenLab.append(" Keep the thread centred");
 		cenChk.addEventListener("change", () => {
 			ui.centerThread = cenChk.checked;
+			this.host.saveUi();
+			this.restyle();
+		});
+
+		const tlLab = el("label", "", el("div", "opt-row", o));
+		const tlChk = el("input", "", tlLab);
+		tlChk.type = "checkbox";
+		tlChk.dataset.role = "timeline";
+		tlLab.append(" Show the scene timeline");
+		tlChk.addEventListener("change", () => {
+			ui.timeline = tlChk.checked;
 			this.host.saveUi();
 			this.restyle();
 		});
@@ -718,8 +801,8 @@ export class Weave {
 
 		el("h3", "", o, "Basket");
 		const pin = el("div", "seg", el("div", "opt-row", o));
-		for (const v of ["off", "top", "bottom"] as const) {
-			const b = el("button", "", pin, v === "off" ? "Not pinned" : v === "top" ? "Pin to top" : "Pin to bottom");
+		for (const v of ["off", "top", "bottom", "right"] as const) {
+			const b = el("button", "", pin, v === "off" ? "In the page" : v[0].toUpperCase() + v.slice(1));
 			b.dataset.basketPin = v;
 			b.addEventListener("click", () => {
 				ui.basketPin = v;
@@ -728,7 +811,7 @@ export class Weave {
 				this.render(false);
 			});
 		}
-		el("p", "", o, "A pinned basket stays in view while the scenes scroll. Tap its name to close or open it; each weave remembers that.");
+		el("p", "", o, "At the top, at the bottom or on the right it stays in view while the scenes scroll. Tap its name to close or open it; each weave remembers that. A phone has no room on the right: there, a Basket button beside the weave's name opens it.");
 
 		el("h3", "", o, "Open basket and loose strips show");
 		const rows = el("div", "seg", el("div", "opt-row", o));
@@ -805,6 +888,8 @@ export class Weave {
 		if (nums) nums.checked = ui.showNumbers !== false;
 		const cen = this.root.querySelector<HTMLInputElement>('[data-role="center"]');
 		if (cen) cen.checked = !!ui.centerThread;
+		const tl = this.root.querySelector<HTMLInputElement>('[data-role="timeline"]');
+		if (tl) tl.checked = ui.timeline !== false;
 	}
 
 	private async setOwn(own: { id?: string; tag?: string }): Promise<boolean> {
@@ -997,19 +1082,30 @@ export class Weave {
 
 	// ---------- new note ----------
 
-	/** The scene the reader is on: the one across the upper third of the view, else the one most in view. Null when no scene shows. */
+	/** The scene the reader is on: the one last gone to, else the one across a line a third of the way down the
+	 * view. Near the top and the end of the page that line moves to the view's own edge, so that the first and last
+	 * scenes get their turn too. A folded scene is passed over for an open one. Null when no scene shows. The timeline marks this scene, and the + adds to it. */
 	private sceneInView(): WScene | null {
-		const v = this.scroller.getBoundingClientRect(), mark = v.top + v.height / 3;
-		let best: WScene | null = null, most = 0;
+		const went = this.wentTo && this.state.scenes.find((x) => x.id === this.wentTo);
+		if (went) return went;
+		const sc = this.scroller, v = sc.getBoundingClientRect(), h = v.height;
+		const max = Math.max(0, sc.scrollHeight - sc.clientHeight), y = sc.scrollTop;
+		const mark = v.top + (max <= h ? (max ? (h * y) / max : 0) : Math.max(Math.min(h / 3, y), h - (max - y)));
+		let open: WScene | null = null, folded: WScene | null = null;
 		for (const e of Array.from(this.board.querySelectorAll<HTMLElement>(`${Q(".scene")}[data-si]`))) {
-			const sc = this.state.scenes[Number(e.dataset.si)];
-			if (!sc) continue;
+			const scene = this.state.scenes[Number(e.dataset.si)];
+			if (!scene) continue;
 			const r = e.getBoundingClientRect();
-			if (r.top <= mark && r.bottom > mark) return sc;
-			const seen = Math.min(r.bottom, v.bottom) - Math.max(r.top, v.top);
-			if (seen > most) (most = seen), (best = sc);
+			if (r.bottom <= v.top) continue;
+			if (r.top >= v.bottom) break;
+			if (scene.collapsed) {
+				if (!folded || r.top <= mark) folded = scene;
+				continue;
+			}
+			open = scene;
+			if (r.bottom > mark) break;
 		}
-		return best;
+		return open ?? folded;
 	}
 
 	/** The + unfolds into its options, the most used nearest to it. */
@@ -1179,11 +1275,22 @@ export class Weave {
 						if (b) b.textContent = body;
 						c.classList.toggle(K("no-body"), !body);
 					});
+					this.root.querySelectorAll<HTMLElement>(Q(".peek-t[data-untitled]")).forEach((c) => {
+						if (c.dataset.untitled === it.link) c.textContent = this.shortName(it);
+					});
 				},
 				() => this.loading.delete(it.link),
 			);
 		}
 		return t ?? "";
+	}
+
+	/** A note in a few words, for places with room for no more: its title, or how it begins when it has none. */
+	private shortName(it: WItem): string {
+		const t = this.host.info(it.link).title;
+		if (t) return t;
+		const body = this.text(it).replace(/\s+/g, " ").trim();
+		return body.length > 48 ? body.slice(0, 46).trim() + "…" : body || "Untitled";
 	}
 
 	private card(it: WItem, num?: number): HTMLElement {
@@ -1244,7 +1351,7 @@ export class Weave {
 
 	/** Notes cut off at an edge of a scrolling tray fade out there, while there is more to scroll that way. */
 	private fadeEdges(t: HTMLElement): void {
-		const row = this.host.ui.trayRows === "one";
+		const row = this.host.ui.trayRows === "one" && !t.closest(Q(".shelf.right, .shelf.sheet"));
 		const edge = () => {
 			const pos = row ? t.scrollLeft : t.scrollTop;
 			const end = row ? t.scrollLeft + t.clientWidth >= t.scrollWidth - 2 : t.scrollTop + t.clientHeight >= t.scrollHeight - 2;
@@ -1255,11 +1362,49 @@ export class Weave {
 		requestAnimationFrame(edge);
 	}
 
+	/** Where the basket is drawn: "sheet" is the right-hand one in a view too narrow for a column. */
+	private get basketAt(): WeaveUi["basketPin"] | "sheet" {
+		const pin = this.host.ui.basketPin || "off";
+		return pin === "right" && this.narrow ? "sheet" : pin;
+	}
+	private toggleBasket(): void {
+		if (this.basketAt === "sheet") this.sheetOpen = !this.sheetOpen;
+		else {
+			this.host.flags[BASKET_MIN] = !this.host.flags[BASKET_MIN];
+			this.host.saveUi();
+		}
+		this.render(true);
+	}
+	/** Put the shelf where the pinned basket goes and fill it; without one, the basket goes in the page. */
+	private placeBasket(): void {
+		const at = this.basketAt, { shelf, root, wrap, basketBtn } = this;
+		shelf.replaceChildren();
+		basketBtn.hidden = at !== "sheet";
+		if (at === "sheet") {
+			const n = this.state.basket.filter((x) => this.shown(x)).length;
+			basketBtn.replaceChildren("Basket ", el("b", "", null, String(n)));
+			basketBtn.setAttribute("aria-expanded", String(this.sheetOpen));
+			basketBtn.title = this.sheetOpen ? "Close the basket" : "Open the basket";
+		}
+		if (at === "off" || (at === "sheet" && !this.sheetOpen)) {
+			shelf.remove();
+			if (at === "off") this.basket(this.board);
+			return;
+		}
+		shelf.className = K("shelf " + (at === "sheet" ? "bottom sheet" : at));
+		// (moved only when it has to be: moving it again would lose a note in it that is being pressed)
+		if (at === "right" ? this.scroller.nextSibling !== shelf : at === "top" ? shelf.nextSibling !== wrap : wrap.nextSibling !== shelf) {
+			if (at === "right") wrap.insertBefore(shelf, this.scroller.nextSibling);
+			else root.insertBefore(shelf, at === "top" ? wrap : wrap.nextSibling);
+		}
+		this.basket(shelf);
+	}
+
 	/** The notes not placed yet: on the board above the scenes, or pinned in a bar across the top or bottom
-	 * of the weave. Closed, it shows only its name. */
+	 * of the weave or a column on its right. Closed, it shows only its name. */
 	private basket(parent: HTMLElement): void {
 		const { state } = this;
-		const min = !!this.host.flags[BASKET_MIN];
+		const at = this.basketAt, min = at !== "sheet" && !!this.host.flags[BASKET_MIN];
 		const bk = el("section", "basket" + (min ? " is-min" : ""), parent);
 		bk.dataset.key = "basket";
 		const bh = el("button", "zone-head basket-head", bk);
@@ -1267,7 +1412,7 @@ export class Weave {
 		bh.setAttribute("aria-expanded", String(!min));
 		bh.title = min ? "Open the basket" : "Close the basket";
 		el("span", "chev", bh, "▼");
-		el("span", "zone-label", bh, "Basket · not placed yet");
+		el("span", "zone-label", bh, at === "right" ? "Basket" : "Basket · not placed yet");
 		const items = state.basket.filter((x) => this.shown(x));
 		el("span", "count", bh, String(items.length));
 		if (!min) this.fadeEdges(this.tray(bk, items, state.scenes.length ? "Everything is placed." : "Add a scene below, then drag notes into it.", "basket"));
@@ -1282,7 +1427,6 @@ export class Weave {
 		const cols = [...lanes.filter((l) => l.side === "L"), { id: "thread", name: state.thread, side: "M" }, ...lanes.filter((l) => l.side === "R")];
 		const mid = cols.findIndex((c) => c.side === "M");
 		board.className = K("board " + ui.density);
-		board.style.setProperty("--cols", cols.map((c) => (c.side === "M" ? "minmax(118px, 1.4fr)" : "minmax(84px, 1fr)")).join(" "));
 		this.midCol = mid;
 		this.trayScroll.clear();
 		this.trayBack = [];
@@ -1296,17 +1440,7 @@ export class Weave {
 		const total = state.basket.length + state.scenes.reduce((n, sc) => n + sc.loose.length + sc.beats.length, 0);
 		if (!total && !state.scenes.length) el("p", "empty", board, "This note doesn't link to any notes yet. Add [[links]] to it and they will show up here, ready to arrange.");
 
-		const pin = ui.basketPin || "off";
-		this.shelf.replaceChildren();
-		if (pin === "off") {
-			this.shelf.remove();
-			this.basket(board);
-		} else {
-			this.shelf.className = K("shelf " + pin);
-			if (pin === "top" ? this.shelf.nextSibling !== this.wrap : this.wrap.nextSibling !== this.shelf)
-				this.root.insertBefore(this.shelf, pin === "top" ? this.wrap : this.wrap.nextSibling);
-			this.basket(this.shelf);
-		}
+		this.placeBasket();
 
 		const stretchy: HTMLElement[] = [];
 		state.scenes.forEach((sc, si) => {
@@ -1327,6 +1461,7 @@ export class Weave {
 			name.value = sc.name;
 			name.setAttribute("aria-label", "Scene name");
 			const beats = sc.beats.filter((b) => this.shown(b.item));
+			if (collapsed || this.sdrag) this.foldedTitles(h, name, beats);
 			const notes = beats.reduce((n, b) => n + 1 + this.sideItems(state, b).filter((x) => this.shown(x)).length, sc.loose.filter((x) => this.shown(x)).length);
 			const hid = this.showHidden ? 0 : sc.beats.reduce((n, b) => n + (b.item.hidden ? 1 : 0) + this.sideItems(state, b).filter((x) => x.hidden).length, sc.loose.filter((x) => x.hidden).length);
 			el("span", "count", h, beats.length + " beats · " + notes + " notes" + (hid ? " · " + hid + " hidden" : ""));
@@ -1336,9 +1471,14 @@ export class Weave {
 			if (collapsed || this.sdrag) return;
 			if (ui.loosePos === "top") this.looseStrip(s, sc, si);
 			const loom = el("div", "loom", s);
+			// a lane with no notes in this scene is only a thin strip with its name, until a note is carried to it
+			const thin = cols.map((c) => c.side !== "M" && !beats.some((b) => (b.sides[c.id] ?? []).some((x) => this.shown(x))));
+			this.setCols(loom, cols.map((c, i) => (c.side === "M" ? THREAD : thin[i] ? THIN : LANE)));
 			const lanes = el("div", "lanes", loom);
-			cols.forEach((c) => {
-				const i = el("input", "lane-name", lanes);
+			cols.forEach((c, ci) => {
+				const head = el("div", "lane-head " + c.side + (thin[ci] ? " thin" : ""), lanes);
+				if (thin[ci]) this.laneStrip(head, loom, ci, c.name);
+				const i = el("input", "lane-name", head);
 				i.type = "text";
 				i.value = c.name;
 				i.dataset.lane = c.id;
@@ -1348,6 +1488,7 @@ export class Weave {
 			if (!beats.length) el("span", "rows-empty", rows, "Drop a note here to start the thread");
 			beats.forEach((b, bi) => {
 				const r = el("div", "row" + (drag && drag.id === b.item.id ? " is-drag" : "") + (b.item.hidden ? " is-hidden" : ""), rows);
+				r.dataset.beat = b.item.id;
 				const side = (id: string) => (b.sides[id] ?? []).filter((x) => this.shown(x));
 				const has = cols.map((c) => c.side !== "M" && side(c.id).length > 0);
 				if (has.some(Boolean)) stretchy.push(r);
@@ -1366,7 +1507,7 @@ export class Weave {
 					}
 					// an empty lane between a note and the thread carries the stitch across
 					const outer = ci < mid ? has.slice(0, ci).some(Boolean) : has.slice(ci + 1).some(Boolean);
-					const cell = el("div", "cell side " + c.side + (has[ci] ? " has" : outer ? " bridge" : ""), r);
+					const cell = el("div", "cell side " + c.side + (thin[ci] ? " thin" : "") + (has[ci] ? " has" : outer ? " bridge" : ""), r);
 					cell.dataset.lane = c.id;
 					side(c.id).forEach((it) => cell.appendChild(this.card(it)));
 				});
@@ -1381,11 +1522,262 @@ export class Weave {
 		}
 		if (this.scroller.scrollTop !== scrollAt) this.scroller.scrollTop = scrollAt;
 		this.centre();
+		this.syncLine();
 
 		if (before) this.flip(before);
 		this.undoBtn.disabled = !this.undo.length;
 		this.syncHiddenOpt();
 		this.syncSorted();
+	}
+
+	/** The columns of a scene. A note carried to an empty lane widens it (see openLane) without a redraw. */
+	private setCols(loom: HTMLElement, cols: string[]): void {
+		loom.style.setProperty("--cols", cols.join(" "));
+	}
+	private colsOf(loom: HTMLElement, open: number): string[] {
+		const heads = Array.from(loom.querySelectorAll<HTMLElement>(Q(".lane-head")));
+		return heads.map((h, i) => (h.querySelector<HTMLElement>(Q(".lane-name"))?.dataset.lane === "thread" ? THREAD : !h.classList.contains(K("thin")) ? LANE : i === open ? AJAR : THIN));
+	}
+	/** An empty lane's name, written down its strip. A tap opens the lane to rename it, until the name is left. */
+	private laneStrip(head: HTMLElement, loom: HTMLElement, ci: number, name: string): void {
+		const b = el("button", "strip", head);
+		el("span", "", b, name);
+		b.title = `${name}: no notes in this scene. Drag one here, or click to rename the lane`;
+		b.setAttribute("aria-label", `${name}, an empty lane. Rename it`);
+		b.addEventListener("click", () => {
+			head.classList.add(K("naming"));
+			this.setCols(loom, this.colsOf(loom, ci));
+			const i = head.querySelector<HTMLInputElement>("input");
+			i?.focus({ preventScroll: true });
+			i?.addEventListener("blur", () => {
+				head.classList.remove(K("naming"));
+				this.setCols(loom, this.colsOf(loom, -1));
+			}, { once: true });
+		});
+	}
+	/** While a note is carried: open the empty lane it is over, and let the one it left go thin again. */
+	private openLane(t: Target | null): void {
+		const want = t?.type === "side" ? { si: t.scene, lane: t.lane } : null, was = this.wide;
+		if (want?.si === was?.si && want?.lane === was?.lane) return;
+		const loomOf = (si: number) => this.board.querySelector<HTMLElement>(`${Q(".scene")}[data-si="${si}"] ${Q(".loom")}`);
+		this.wide = want;
+		if (was && was.si !== want?.si) {
+			const l = loomOf(was.si);
+			if (l) this.setCols(l, this.colsOf(l, -1));
+		}
+		const loom = loomOf((want ?? was)?.si ?? -1);
+		if (!loom) return;
+		const names = Array.from(loom.querySelectorAll<HTMLElement>(Q(".lane-name")));
+		this.setCols(loom, this.colsOf(loom, want ? names.findIndex((n) => n.dataset.lane === want.lane) : -1));
+	}
+
+	/** On a folded scene, what is inside: the titles of its thread, in grey. A title opens the scene at that note. */
+	private foldedTitles(head: HTMLElement, name: HTMLInputElement, beats: WBeat[]): void {
+		if (!beats.length) return;
+		name.size = Math.max(4, Math.min(40, name.value.length)); // only as wide as the name, where CSS can't do that itself
+		const row = el("div", "peeks", head);
+		// far more than fits on a line; the rest would only slow the page down
+		for (const b of beats.slice(0, 40)) {
+			const t = el("span", "peek-t", row, this.shortName(b.item));
+			t.dataset.act = "peek";
+			t.dataset.id = b.item.id;
+			if (!this.host.info(b.item.link).title) t.dataset.untitled = b.item.link;
+		}
+	}
+
+	// ---------- the timeline ----------
+	// Every scene, in order, along the bottom of the view, with a dash for each note on its thread. The dashes of the
+	// notes on screen are lit. A click goes to the scene, or to the note of the dash. A narrow view shows only the
+	// scene it is on; a tap there lists them all.
+
+	private shownBeats(sc: WScene): WBeat[] {
+		return sc.beats.filter((b) => this.shown(b.item));
+	}
+
+	/** Bring the timeline in step with the weave. It is built again only when what it shows has changed. */
+	private syncLine(): void {
+		const { line, state, narrow } = this;
+		const on = this.host.ui.timeline !== false && state.scenes.length > 0;
+		if (on) this.root.dataset.line = narrow ? "one" : "all";
+		else delete this.root.dataset.line;
+		line.hidden = !on;
+		this.lineIo?.disconnect();
+		if (!on) {
+			this.lineKey = "";
+			this.marks.clear();
+			return this.closeLineList();
+		}
+		if (!narrow) {
+			this.closeLineList();
+			const key = JSON.stringify(state.scenes.map((sc) => [sc.id, sc.name, !!sc.collapsed, this.shownBeats(sc).map((b) => [b.item.id, this.shortName(b.item)])]));
+			if (key !== this.lineKey) {
+				this.lineKey = key;
+				this.marks.clear();
+				const left = line.scrollLeft;
+				line.replaceChildren();
+				state.scenes.forEach((sc) => {
+					const b = el("button", "stop" + (sc.collapsed ? " folded" : ""), line);
+					b.dataset.scene = sc.id;
+					b.title = sc.name;
+					el("span", "stop-name", b, sc.name);
+					this.dashes(b, sc);
+				});
+				const add = el("button", "stop-add", line);
+				add.append(plusIcon(), "New scene");
+				add.dataset.scene = "+";
+				line.scrollLeft = left;
+			}
+		}
+		// lit by the browser as rows come and go, so scrolling measures nothing
+		const covered = narrow ? 76 + (parseFloat(this.root.style.getPropertyValue("--yw-inset")) || 0) : 16;
+		this.lineIo = new IntersectionObserver((entries) => {
+			for (const e of entries) {
+				const row = e.target as HTMLElement;
+				row.classList.toggle(K("seen"), e.isIntersecting);
+				this.marks.get(row.dataset.beat || "")?.classList.toggle(K("lit"), e.isIntersecting);
+			}
+		}, { root: this.scroller, rootMargin: `-16px 0px -${covered}px 0px` });
+		const drawn = new Set<string>();
+		for (const row of Array.from(this.board.querySelectorAll<HTMLElement>(Q(".row")))) {
+			drawn.add(row.dataset.beat || "");
+			this.lineIo.observe(row);
+		}
+		this.marks.forEach((m, id) => { if (!drawn.has(id)) m.classList.remove(K("lit")); });
+		this.markScene();
+	}
+	private dashes(parent: HTMLElement, sc: WScene): void {
+		const d = el("span", "dashes", parent), beats = this.shownBeats(sc);
+		parent.style.setProperty("--n", String(beats.length));
+		for (const b of beats) {
+			const m = el("i", "", d);
+			m.dataset.id = b.item.id;
+			m.title = this.shortName(b.item);
+			this.marks.set(b.item.id, m);
+		}
+	}
+	private markSoon(): void {
+		this.lineRaf ||= requestAnimationFrame(() => {
+			this.lineRaf = 0;
+			this.markScene();
+		});
+	}
+	/** Show which scene the reader is on. */
+	private markScene(): void {
+		const { line, state } = this;
+		if (line.hidden) return;
+		const sc = this.sceneInView();
+		if (this.narrow) {
+			const now = sc ?? state.scenes[0], at = state.scenes.indexOf(now), beats = this.shownBeats(now);
+			const key = JSON.stringify([now.id, now.name, at, state.scenes.length, beats.map((b) => b.item.id)]);
+			if (key === this.lineKey) return;
+			this.lineKey = key;
+			this.marks.clear();
+			line.replaceChildren();
+			const b = el("button", "stop", line);
+			b.dataset.scene = "";
+			b.setAttribute("aria-label", `${now.name}, scene ${at + 1} of ${state.scenes.length}. Show all scenes`);
+			b.setAttribute("aria-haspopup", "menu");
+			const top = el("span", "stop-top", b);
+			el("span", "stop-name", top, now.name);
+			el("span", "stop-n", top, `${at + 1} of ${state.scenes.length}`);
+			this.dashes(b, now);
+			// what is on screen of it already (the observer only reports changes)
+			this.board.querySelectorAll<HTMLElement>(Q(".row.seen")).forEach((r) => this.marks.get(r.dataset.beat || "")?.classList.add(K("lit")));
+			return;
+		}
+		for (const b of Array.from(line.querySelectorAll<HTMLElement>(Q(".stop")))) {
+			const on = b.dataset.scene === sc?.id;
+			if (on === (b.getAttribute("aria-current") === "true")) continue;
+			if (!on) b.removeAttribute("aria-current");
+			else {
+				b.setAttribute("aria-current", "true");
+				if (line.scrollWidth <= line.clientWidth) continue;
+				const r = b.getBoundingClientRect(), l = line.getBoundingClientRect();
+				if (r.left < l.left + 40 || r.right > l.right - 40) line.scrollTo({ left: line.scrollLeft + r.left + r.width / 2 - l.left - l.width / 2, behavior: this.reduced ? "auto" : "smooth" });
+			}
+		}
+		this.lineEdges();
+	}
+	/** A timeline longer than the view fades at the ends it goes on past. */
+	private lineEdges(): void {
+		const l = this.line;
+		l.classList.toggle(K("more-start"), !this.narrow && l.scrollLeft > 2);
+		l.classList.toggle(K("more"), !this.narrow && l.scrollLeft + l.clientWidth < l.scrollWidth - 2);
+	}
+	private onLineClick(e: MouseEvent): void {
+		const t = e.target as HTMLElement, id = t.closest<HTMLElement>(Q(".stop, .stop-add"))?.dataset.scene;
+		if (id === undefined || this.busy) return;
+		if (id === "+") return this.addScene();
+		if (id === "") return this.lineList ? this.closeLineList() : this.openLineList();
+		const note = t.closest<HTMLElement>("i")?.dataset.id;
+		if (note) this.goTo(note);
+		else this.goToScene(id);
+	}
+	/** Narrow view: every scene in a list above the timeline. */
+	private openLineList(): void {
+		const box = (this.lineList = el("div", "line-list", this.wrap));
+		box.setAttribute("role", "menu");
+		const now = this.sceneInView();
+		for (const sc of this.state.scenes) {
+			const b = el("button", "line-row", box);
+			b.setAttribute("role", "menuitem");
+			el("span", "stop-name", b, sc.name);
+			el("span", "stop-n", b, String(this.shownBeats(sc).length));
+			b.addEventListener("click", () => {
+				this.closeLineList();
+				this.goToScene(sc.id);
+			});
+			if (sc === now) {
+				b.setAttribute("aria-current", "true");
+				requestAnimationFrame(() => (box.scrollTop = b.offsetTop - box.clientHeight / 2));
+			}
+		}
+		const add = el("button", "line-row line-new", box, "New scene");
+		add.setAttribute("role", "menuitem");
+		add.prepend(plusIcon());
+		add.addEventListener("click", () => {
+			this.closeLineList();
+			this.addScene();
+		});
+	}
+	private closeLineList(): void {
+		this.lineList?.remove();
+		this.lineList = null;
+	}
+	/** Take the view to a scene, opening it if it is folded. */
+	private goToScene(id: string, open = true): void {
+		const sc = this.state.scenes.find((x) => x.id === id);
+		if (!sc) return;
+		if (open && sc.collapsed) {
+			sc.collapsed = undefined;
+			this.render(false);
+			this.host.save(this.state);
+		}
+		const e = this.sceneEl(id);
+		if (!e) return;
+		if (open) this.wentTo = id;
+		const top = this.scroller.scrollTop + e.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top - 10;
+		this.scroller.scrollTo({ top, behavior: this.reduced ? "auto" : "smooth" });
+		this.markScene();
+	}
+	private addScene(): void {
+		let n = this.state.scenes.length + 1;
+		while (this.state.scenes.some((s) => s.name === "Scene " + n)) n++;
+		const sc = newScene("Scene " + n);
+		this.commit(() => this.state.scenes.push(sc));
+		this.goToScene(sc.id);
+	}
+	/** The scene in the timeline at this point of the view, if any. */
+	private lineAt(x: number, y: number): number | null {
+		if (this.narrow || this.line.hidden) return null;
+		const r = this.line.getBoundingClientRect();
+		if (y < r.top || y > r.bottom || x < r.left || x > r.right) return null;
+		let best: number | null = null, bd = Infinity;
+		this.line.querySelectorAll<HTMLElement>(Q(".stop")).forEach((b, i) => {
+			const c = b.getBoundingClientRect(), d = x < c.left ? c.left - x : x > c.right ? x - c.right : 0;
+			if (d < bd) (bd = d), (best = i);
+		});
+		return best;
 	}
 
 	/** "Sorted 34/52" beside the weave's name: how many of its notes have a place on a thread or in a lane.
@@ -1558,20 +1950,32 @@ export class Weave {
 
 	private flowIndex(trayEl: Element, x: number, y: number): number {
 		let i = 0;
+		const column = !!trayEl.closest(Q(".shelf.right")); // one note to a line
 		trayEl.querySelectorAll(Q(".card:not(.is-carried)")).forEach((c) => {
 			const r = c.getBoundingClientRect();
+			if (column) return void (y > r.top + r.height / 2 && i++);
 			if (y > r.bottom || (y >= r.top && x > r.left + r.width / 2)) i++;
 		});
 		return i;
 	}
+	/** Whether this point counts as the basket, wherever that is drawn. */
+	private overBasket(x: number, y: number): boolean {
+		const at = this.basketAt;
+		const e = this.shelf.isConnected ? this.shelf : at === "sheet" ? this.basketBtn : this.board.querySelector(Q(".basket"));
+		if (!e) return false;
+		const r = e.getBoundingClientRect();
+		if (e === this.basketBtn) return x > r.left - 10 && x < r.right + 10 && y > r.top - 10 && y < r.bottom + 10;
+		if (at === "right") return x > r.left - 4;
+		return at === "bottom" || at === "sheet" ? y > r.top - 4 : y < r.bottom + 4;
+	}
 	private hit(x: number, y: number): Target {
 		const drag = this.drag as Drag;
 		const FREE = Q(".card:not(.is-carried)");
-		const pinned = this.shelf.isConnected;
-		const bk = (pinned ? this.shelf : this.board).querySelector(Q(".basket")) as HTMLElement;
-		const br = (pinned ? this.shelf : bk).getBoundingClientRect();
-		if (this.shelf.classList.contains(K("bottom")) && pinned ? y > br.top - 4 : y < br.bottom + 4) {
-			const tr = bk.querySelector(Q(".tray"));
+		// a scene in the timeline: the end of its thread
+		const stop = this.lineAt(x, y);
+		if (stop !== null) return { type: "chain", scene: stop, index: this.shownBeats(drag.base.scenes[stop]).filter((b) => b.item.id !== drag.id).length };
+		if (this.overBasket(x, y)) {
+			const tr = (this.shelf.isConnected ? this.shelf : this.board).querySelector(Q(".basket .tray"));
 			return { type: "basket", index: tr ? this.flowIndex(tr, x, y) : drag.base.basket.filter((i) => !drag.ids.has(i.id)).length };
 		}
 		let best: HTMLElement | null = null, bd = Infinity;
@@ -1690,9 +2094,20 @@ export class Weave {
 			d.home = JSON.stringify(this.applyMove(d.base, d.id, t)) === d.baseKey;
 			this.root.classList.toggle(K("is-home"), d.home);
 			this.root.querySelectorAll(Q(".loose.is-target")).forEach((x) => x.classList.remove(K("is-target")));
+			this.openLane(t);
 		}
+		this.overLine();
 		this.placeSeam();
 	}
+	/** A note held over a scene in the timeline: that scene is marked, and after a moment the view goes to it, so
+	 * the note can be put at an exact place in it. */
+	private overLine(): void {
+		const d = this.drag as Drag, si = this.lineAt(d.x, d.y);
+		if (si === (this.dwell?.si ?? null)) return;
+		this.dwell = si === null ? null : { si, since: performance.now(), done: false };
+		this.line.querySelectorAll(Q(".stop")).forEach((b, i) => b.classList.toggle(K("is-target"), i === si));
+	}
+
 	/** Where the line of light goes for a landing place: across a seam of the thread or a side lane, upright
 	 * between two loose notes, or as a soft outline around an empty place. Null when the place is not on the page. */
 	private seamBox(t: Target): { x: number; y: number; w: number; h: number; kind: "h" | "v" | "box"; edge?: "start" | "end"; ra?: string[] } | null {
@@ -1711,7 +2126,9 @@ export class Weave {
 		};
 		if (t.type === "basket" || t.type === "loose") {
 			const zone = t.type === "basket"
-				? (this.shelf.isConnected ? this.shelf : this.board).querySelector(Q(".basket"))
+				? this.basketAt === "sheet" && !this.shelf.isConnected
+					? this.basketBtn
+					: (this.shelf.isConnected ? this.shelf : this.board).querySelector(Q(".basket"))
 				: this.board.querySelector(`${Q(".scene")}[data-si="${t.scene}"] ${Q(".loose")}`);
 			const tr = zone?.querySelector(Q(".tray"));
 			if (!tr) return box(zone?.querySelector(Q(".basket-head, .loose-head")) ?? zone);
@@ -1719,6 +2136,10 @@ export class Weave {
 			if (!cards.length) return box(tr);
 			const gap = 8, tb = tr.getBoundingClientRect();
 			const i = Math.min(t.index, cards.length);
+			if (tr.closest(Q(".shelf.right"))) {
+				const y = i < cards.length ? cards[i].top - gap / 2 : cards[cards.length - 1].bottom + gap / 2;
+				return { x: cards[0].left, y: Math.max(tb.top, Math.min(tb.bottom - 3, y - 1.5)), w: cards[0].width, h: 3, kind: "h" };
+			}
 			let c = cards[Math.min(i, cards.length - 1)], after = i >= cards.length;
 			// the first note of a line: when the pointer is still on the line above, the place is at that line's end
 			if (!after && i > 0 && cards[i - 1].top < c.top - 4 && d.y < c.top) { c = cards[i - 1]; after = true; }
@@ -1780,14 +2201,30 @@ export class Weave {
 		const d = this.drag ?? this.sdrag;
 		if (!d) return;
 		this.raf = requestAnimationFrame(() => this.autoScroll());
-		if (this.drag?.seam && this.drag.dirty) this.reseam();
+		// (an empty lane that is opening moves the place under the note for a few frames)
+		if (this.drag?.seam && (this.drag.dirty || this.wide)) this.reseam();
 		// a note picked up near the edge shouldn't start the page moving until it has travelled a bit
 		if (!d.armed) return void (d.armed = Math.hypot(d.x - d.sx, d.y - d.sy) > 28);
 		const r = this.scroller.getBoundingClientRect(), edge = 56;
-		// over a pinned basket the page holds still
-		if (this.shelf.isConnected) {
-			const sr = this.shelf.getBoundingClientRect();
-			if (d.y >= sr.top && d.y <= sr.bottom) return;
+		if (this.drag) {
+			// over the timeline the page holds still, then goes to the scene the note is held over
+			if (this.dwell) {
+				if (!this.dwell.done && performance.now() - this.dwell.since > 550) {
+					this.dwell.done = true;
+					this.goToScene(this.state.scenes[this.dwell.si].id, false);
+				}
+				return;
+			}
+			// over a pinned basket too, but a basket column moves itself
+			if (this.basketAt !== "off" && this.overBasket(d.x, d.y)) {
+				const tr = this.basketAt === "right" ? this.shelf.querySelector<HTMLElement>(Q(".tray")) : null;
+				if (!tr) return;
+				const b = tr.getBoundingClientRect(), was = tr.scrollTop;
+				if (d.y < b.top + 40) tr.scrollTop -= 8;
+				else if (d.y > b.bottom - 40) tr.scrollTop += 8;
+				if (tr.scrollTop !== was) this.retarget();
+				return;
+			}
 		}
 		let v = 0;
 		// gentle at the rim of the edge zone, quick only deep inside it
@@ -1817,6 +2254,9 @@ export class Weave {
 			if (this.undo.length > 50) this.undo.shift();
 		}
 		this.drag = null;
+		this.wide = null;
+		this.dwell = null;
+		this.line.querySelectorAll(Q(".is-target")).forEach((b) => b.classList.remove(K("is-target")));
 		this.root.classList.remove(K("is-dragging"));
 		const sel = Q(".card") + `[data-id="${d.id}"]`;
 		const find = () => this.board.querySelector<HTMLElement>(sel) ?? this.shelf.querySelector<HTMLElement>(sel);
@@ -2374,17 +2814,22 @@ export class Weave {
 		this.unlight();
 		this.render(false);
 		let card = this.cardEl(id);
-		if (!card && kind === "basket" && this.host.flags[BASKET_MIN]) {
+		if (!card && kind === "basket") {
 			// a closed basket: open it
-			this.host.flags[BASKET_MIN] = false;
-			saveUi = true;
+			if (this.basketAt === "sheet") this.sheetOpen = true;
+			else {
+				this.host.flags[BASKET_MIN] = false;
+				saveUi = true;
+			}
 			this.render(false);
 			card = this.cardEl(id);
 		}
 		if (saveModel) this.host.save(this.state);
 		if (saveUi) this.host.saveUi();
 		if (!card) return;
+		this.wentTo = sc?.id ?? null;
 		const wait = this.bringIntoView(card);
+		this.markScene();
 		const light = () => {
 			const c = this.cardEl(id);
 			if (!c) return;
@@ -2453,13 +2898,11 @@ export class Weave {
 		const sc = sceneEl ? this.state.scenes[Number(sceneEl.dataset.si)] : null;
 		const act = b.dataset.act;
 		if (act === "add-scene") {
-			let n = this.state.scenes.length + 1;
-			while (this.state.scenes.some((s) => s.name === "Scene " + n)) n++;
-			this.commit(() => this.state.scenes.push(newScene("Scene " + n)));
+			this.addScene();
+		} else if (act === "peek") {
+			if (b.dataset.id) this.goTo(b.dataset.id);
 		} else if (act === "basket-toggle") {
-			this.host.flags[BASKET_MIN] = !this.host.flags[BASKET_MIN];
-			this.host.saveUi();
-			this.render(true);
+			this.toggleBasket();
 		} else if (act === "open") {
 			const link = b.closest<HTMLElement>(Q(".card"))?.dataset.link;
 			if (link) this.host.open(link);
