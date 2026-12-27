@@ -25,6 +25,7 @@ import {
 } from "obsidian";
 import { Board, BoardHost, BoardState, NoteRef, NoteStyle, SearchTiming } from "./board";
 import { SearchIndex } from "./searchindex";
+import { readSyncStatus, watchSyncStatus } from "./syncstatus";
 import { FAB_PRESETS } from "./palette";
 import { buildPreview, isPlaceholderTitle } from "./preview";
 import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, liveSkin } from "./weave";
@@ -292,6 +293,11 @@ export default class YarnPlugin extends Plugin {
 			this.registerEvent(this.app.workspace.on("css-change", () => this.forEachView((v) => v.board?.restyle())));
 			this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.updateChrome()));
 			this.registerEvent(this.app.workspace.on("layout-change", () => this.updateChrome()));
+			if (Platform.isMobile) {
+				const showSync = () => this.forEachView((v) => v.board?.updateSync());
+				for (const ref of watchSyncStatus(this.app, showSync)) this.registerEvent(ref);
+				showSync();
+			}
 			if (this.settings.openOnStartup) void this.activate(false);
 		});
 	}
@@ -969,6 +975,8 @@ class YarnView extends ItemView {
 			},
 			setChromeHidden: (hidden) => p.setChromeHidden(hidden),
 			bottomInset: () => p.bottomInset(),
+			// Desktop has Obsidian's own icon in the status bar; on phones and tablets it is tucked in the sidebar.
+			syncStatus: () => (Platform.isMobile ? readSyncStatus(this.app) : null),
 			index: p.searchIndex,
 			setLayout: (layout) => {
 				p.settings.layout = layout;

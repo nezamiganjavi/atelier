@@ -3,6 +3,7 @@
 
 import { buildPreview, isPlaceholderTitle, Preview } from "./preview";
 import { SearchIndex } from "./searchindex";
+import type { SyncStatus } from "./syncstatus";
 import { COLORS, WALLPAPERS, contrastInk, resolveColor, wallpaperById, wallpaperImageLink } from "./palette";
 
 export interface NoteRef {
@@ -63,6 +64,8 @@ export interface BoardHost {
 	setChromeHidden?(hidden: boolean): void;
 	/** Optional: pixels at the bottom of the screen covered by floating app UI. */
 	bottomInset?(): number;
+	/** Optional: what Obsidian Sync is doing, shown as a dot in the search bar; null shows nothing. */
+	syncStatus?(): SyncStatus | null;
 	/** Optional: a search index that outlives this board (the plugin's); otherwise the board keeps its own. */
 	index?: SearchIndex;
 }
@@ -88,6 +91,14 @@ interface CachedPreview {
 	mtime: number;
 	preview: Preview;
 }
+
+const SYNC_LABELS: Record<SyncStatus, string> = {
+	synced: "Synced",
+	syncing: "Syncing",
+	paused: "Sync paused",
+	error: "Sync error",
+	disconnected: "Sync not connected",
+};
 
 const BATCH = 24;
 /** Search words that mean "notes without any tags". */
@@ -125,6 +136,7 @@ export class Board {
 	private statusEl!: HTMLElement;
 	private input!: HTMLInputElement;
 	private clearBtn!: HTMLElement;
+	private syncDot!: HTMLElement;
 	private layoutBtn!: HTMLElement;
 	private sheet: HTMLElement | null = null;
 	private fab!: HTMLElement;
@@ -266,6 +278,20 @@ export class Board {
 		this.root.style.setProperty("--yarn-bottom-lift", lift + "px");
 	}
 
+	/** Show what Sync is doing now. Called for every step of a sync, so it only touches the page on a change. */
+	updateSync(): void {
+		const status = this.host.syncStatus?.() ?? null;
+		const dot = this.syncDot;
+		if ((dot.dataset.status ?? null) === status) return;
+		if (status) {
+			dot.dataset.status = status;
+			dot.setAttribute("aria-label", SYNC_LABELS[status]);
+		} else {
+			delete dot.dataset.status;
+			dot.removeAttribute("aria-label");
+		}
+	}
+
 	/** Re-read the + button colour from settings. */
 	applyFabColor(): void {
 		const c = (this.host.fabColor || "").trim();
@@ -335,6 +361,9 @@ export class Board {
 			this.updateClear();
 			void this.applyFilter(BATCH);
 		});
+		this.syncDot = el("span", "yarn-sync-dot", bar);
+		this.syncDot.setAttribute("role", "img");
+		this.updateSync();
 		this.layoutBtn = el("button", "yarn-icon-btn yarn-layout-btn", bar);
 		this.layoutBtn.addEventListener("click", () => {
 			this.host.setLayout(this.host.layout === "grid" ? "list" : "grid");
