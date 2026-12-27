@@ -116,7 +116,7 @@ Keep a note, or the thread of a weave, in a small window that stays on top of Wo
 
 - **Open it.** Click **Float this note or thread** in the left ribbon, or use the icon at the top of a weave, a note's file menu, or the commands of the same name. One window is open at a time; floating something else replaces what is in it.
 - **The thread** is a plain list: each scene, the notes on its thread in order, and their side notes set in below them. Click a note to read and edit it in the window, then go back, or step to the previous or next note, with the arrows at the top.
-- **Going back and forth.** Ctrl+Shift+Y goes from any app to the window and back. Change it under **Floating window** in settings.
+- **Going back and forth.** Ctrl+Shift+Y goes from any app to the window and back. In a note the typing cursor is ready where you left it; in the thread, the note you read last is picked out, the up and down arrow keys move from there, and Enter opens one. Change it under **Floating window** in settings.
 - **The pin** at the top lets other apps cover the window, or keeps it above them again. Its size, place and what was in it are remembered on each computer.
 
 It relies on parts of Obsidian that are not documented for plugins, so an Obsidian update could stop it staying on top.

@@ -1138,15 +1138,21 @@ body[data-yarn-window] { --file-margins: 6px 16px; --inline-title-size: 1.25em; 
 /* the thread */
 .workspace-leaf-content[data-type="yarn-thread"] .view-content.yf-thread { padding: 2px 8px 20px; overflow-y: auto; background: var(--background-primary); }
 .yf-thread button { height: auto; background: none; box-shadow: none; border: 0; text-align: left; font: inherit; color: inherit; white-space: normal; }
+/* A scene's name is the loudest thing in the list: it has to be found at a glance while scrolling. It takes the
+   theme's accent, on a faint band of the same colour from edge to edge, which stays at the top while its notes pass. */
+.yf-thread { --yf-scene: var(--text-accent); }
+.yf-thread .yf-scene + .yf-scene { margin-top: 14px; }
 .yf-thread .yf-scene-head {
-  position: sticky; top: -2px; z-index: 1; width: 100%; display: flex; align-items: center; justify-content: flex-start; gap: 6px; padding: 8px 8px 6px;
-  border-radius: 0; background: var(--background-primary); color: var(--text-muted); font-size: var(--font-ui-small); font-weight: var(--font-semibold);
+  position: sticky; top: -2px; z-index: 1; width: calc(100% + 16px); margin: 0 -8px 4px; display: flex; align-items: center; justify-content: flex-start; gap: 6px; padding: 7px 16px;
+  border-radius: 0; background: color-mix(in srgb, var(--yf-scene) 9%, var(--background-primary)); color: var(--yf-scene);
+  font-size: calc(var(--font-ui-medium) * 1.2); line-height: 1.3; font-weight: var(--font-bold);
 }
-.yf-fold { display: inline-flex; color: var(--text-faint); transition: transform 140ms; }
+.yf-thread .yf-scene-head:hover { background: color-mix(in srgb, var(--yf-scene) 14%, var(--background-primary)); }
+.yf-fold { display: inline-flex; opacity: .7; transition: transform 140ms; }
 .yf-fold svg { width: 14px; height: 14px; }
 .yf-scene.is-folded .yf-fold { transform: rotate(-90deg); }
 .yf-scene.is-folded .yf-row { display: none; }
-.yf-thread .yf-row { position: relative; width: 100%; display: block; padding: 8px 28px 9px 28px; border-radius: 10px; transition: background 120ms; }
+.yf-thread .yf-row { scroll-margin: 48px 0 12px; position: relative; width: 100%; display: block; padding: 8px 28px 9px 28px; border-radius: 10px; transition: background 120ms; }
 .yf-thread .yf-row:hover:not(:disabled) { background: var(--background-modifier-hover); }
 .yf-thread .yf-row.is-last { background: var(--background-secondary); }
 .yf-thread button:focus-visible, .yf-bar .yf-btn:focus-visible { box-shadow: inset 0 0 0 2px var(--background-modifier-border-focus); }
