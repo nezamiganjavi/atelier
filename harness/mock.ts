@@ -2,7 +2,7 @@
 // screenshotted without Obsidian. Not shipped in the plugin.
 import { Board, BoardHost, NoteRef, NoteStyle } from "../src/board";
 import { attachFeel } from "../src/feel";
-import { LOOK_NOTES } from "./look-notes";
+import { LOOK_NOTES, PLAIN_NOTES } from "./look-notes";
 
 const ICONS: Record<string, string> = {
 	search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
@@ -64,6 +64,10 @@ const count = Number(params.get("count") ?? 60);
 // ?look=default puts the Default theme on (&type=cozy for its other typeface); ?notes=look shows invented notes with tags and colours
 const look = params.get("look") === "default";
 if (params.get("notes") === "look") NOTES.splice(0, NOTES.length, ...LOOK_NOTES);
+if (params.get("notes") === "plain") NOTES.splice(0, NOTES.length, ...PLAIN_NOTES);
+// ?big=3,7 marks those notes big; ?pinpic=1 gives the first note a picture
+for (const i of (params.get("big") ?? "").split(",").filter(Boolean)) NOTES[Number(i)].style = { ...NOTES[Number(i)].style, big: true };
+if (params.get("pinpic")) NOTES[0].body = "![[poplars.jpg]]\n" + NOTES[0].body;
 for (let i = 0; i < count; i++) {
 	const n = NOTES[i % NOTES.length];
 	const title = i < NOTES.length ? n.title : `${n.title} (${Math.floor(i / NOTES.length) + 1})`;
@@ -86,10 +90,10 @@ const host: BoardHost = {
 		return bodies.get(id) ?? "";
 	},
 	getStyle: (id) => styles.get(id) ?? {},
-	tagLabel: (t) => (t.toLowerCase() === "characters/lalka" ? "A Portrait of Lalka by Milād" : t.toLowerCase() === "forms" ? "Entropic Forms, or The Story of Alice" : t),
+	tagLabel: (t) => (t === "lanternkeeper" ? "The Lantern Keeper, a novel" : t === "fieldnotes" ? "Field Notes" : t.toLowerCase() === "characters/lalka" ? "A Portrait of Lalka by Milād" : t.toLowerCase() === "forms" ? "Entropic Forms, or The Story of Alice" : t),
 	getTags: (id) => [...new Set((bodies.get(id) ?? "").match(/#[A-Za-z][\w/-]*/g) ?? [])].map((t) => t.slice(1)),
 	setStyle: async (id, patch) => void styles.set(id, { ...styles.get(id), ...patch }),
-	resolveImage: () => null,
+	resolveImage: (link) => (look ? "pics/" + link : null),
 	open: (id, newTab) => log("open " + id + (newTab ? " (new tab)" : "")),
 	create: () => log("create"),
 	remove: async (id) => void log("remove " + id),
@@ -111,7 +115,7 @@ const host: BoardHost = {
 		log("chrome hidden: " + h);
 	},
 	// ?sync=synced|syncing|paused|error|disconnected; window.sync = "…" then board.updateSync() changes it live.
-	look: look ? { card: 264, maxCard: 360, gap: 18, tagRow: true } : null,
+	look: look ? { card: 250, maxCard: 360, gap: 16, tagRow: true, panel: true } : null,
 	syncStatus: () => (window as any).sync ?? params.get("sync"),
 	bottomInset: () => Number(params.get("inset") ?? 0),
 };
@@ -123,6 +127,7 @@ let board = new Board(root, host);
 if (look) {
 	root.classList.add("yd-scope", "yd");
 	root.dataset.yt = params.get("type") ?? "book";
+	if (params.get("knit")) root.dataset.knit = "";
 	attachFeel(root, { restAfter: () => 0 });
 }
 (window as any).board = board;

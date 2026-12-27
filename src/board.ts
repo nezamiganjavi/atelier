@@ -26,6 +26,8 @@ export interface NoteStyle {
 	color?: string;
 	wallpaper?: string;
 	pinned?: boolean;
+	/** Overrides the board's own choice of which notes are two columns wide, in looks that have big notes. */
+	big?: boolean;
 }
 
 export interface BoardHost {
@@ -78,6 +80,8 @@ export interface BoardLook {
 	gap: number;
 	/** Every tag with its number of notes, in a row beside the search bar (under it on a phone). */
 	tagRow: boolean;
+	/** Pinned notes share one panel at the top left, and now and then a note with a picture or a lot to say is two columns wide. */
+	panel: boolean;
 }
 
 /** How long one search took, for the timing report. */
@@ -118,6 +122,8 @@ const MIN_CARD = 150;
 const WIDE = 600;
 const WIDE_CARD = 240;
 const GAP = 10;
+/** A note this long (characters) has enough to say to be a big one. */
+const BIG_TEXT = 280;
 
 function el<K extends keyof HTMLElementTagNameMap>(
 	tag: K,
@@ -132,6 +138,28 @@ function el<K extends keyof HTMLElementTagNameMap>(
 	return e;
 }
 
+/** Take the colour a picture ends in at its foot, for the ground its note stands on. */
+function pictureTone(img: HTMLImageElement, card: HTMLElement): void {
+	try {
+		const c = document.createElement("canvas");
+		c.width = c.height = 12;
+		const g = c.getContext("2d", { willReadFrequently: true });
+		if (!g) return;
+		g.drawImage(img, 0, 0, 12, 12);
+		const d = g.getImageData(0, 8, 12, 4).data;
+		const sum = [0, 0, 0];
+		for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += d[i + k];
+		card.style.setProperty("--yarn-tone", `rgb(${sum.map((x) => Math.round((x * 4) / d.length)).join(" ")})`);
+		const [red, green, blue] = sum;
+		card.classList.toggle("is-sunny", red > blue * 1.35 && green > blue * 1.2 && green > red * 0.68);
+		card.classList.add("has-tone");
+		// the panel stands on the colour of its picture
+		if (card.classList.contains("is-lead")) card.parentElement?.style.setProperty("--yarn-tone", card.style.getPropertyValue("--yarn-tone"));
+	} catch {
+		/* a picture the page may not read keeps the usual ground */
+	}
+}
+
 export class Board {
 	private host: BoardHost;
 	private root: HTMLElement;
@@ -140,6 +168,11 @@ export class Board {
 	private columns: HTMLElement[] = [];
 	private pinnedColumns: HTMLElement[] = [];
 	private pinnedCount = 0;
+	/** The panel holding the pinned notes, over the first columns, in looks that have one. */
+	private panel: HTMLElement | null = null;
+	/** Notes that are two columns wide, worked out for what is on the board. */
+	private bigIds = new Set<string>();
+	private panelObs: ResizeObserver | null = null;
 	private pinnedIds = new Set<string>();
 	private chromeBtn: HTMLElement | null = null;
 	private sentinel!: HTMLElement;
@@ -669,10 +702,112 @@ export class Board {
 			return cols;
 		};
 		const hasPinned = this.pinnedCount > 0;
-		this.pinnedColumns = hasPinned ? section("Pinned", false) : [];
-		this.columns = section(hasPinned ? "Others" : null, true);
+		this.panelObs?.disconnect();
+		this.panel = null;
+		if (hasPinned && this.host.look?.panel) {
+			this.columns = section(null, true);
+			this.pinnedColumns = this.addPanel();
+		} else {
+			this.pinnedColumns = hasPinned ? section("Pinned", false) : [];
+			this.columns = section(hasPinned ? "Others" : null, true);
+		}
 		this.spacers = this.columns.map((c) => el("div", "yarn-spacer", c));
 		if (this.topSentinel) this.observer?.observe(this.topSentinel);
+	}
+
+	/** The pinned notes' panel. The columns under it start below it, so the other notes flow on beside it. */
+	private addPanel(): HTMLElement[] {
+		const row = this.columns[0].parentElement!;
+		const n = this.colCount;
+		const span = n < 4 ? n : n >= 7 && this.pinnedCount >= 4 ? 3 : 2;
+		const panel = (this.panel = el("div", "yarn-panel", row));
+		panel.style.width = `calc((100% - ${(n - 1) * this.gap}px) / ${n} * ${span} + ${(span - 1) * this.gap}px)`;
+		const under = this.columns.slice(0, span);
+		const fit = () => {
+			if (panel.offsetHeight) for (const c of under) c.style.marginTop = panel.offsetHeight + this.gap + "px";
+		};
+		this.panelObs = new ResizeObserver(fit);
+		this.panelObs.observe(panel);
+		const cols = el("div", "yarn-panel-cols", panel);
+		return Array.from({ length: Math.min(span, this.pinnedCount) }, () => el("div", "yarn-column", cols));
+	}
+
+	/** Share the panel's notes out so its columns end as level as they can, each still in the usual order. */
+	private levelPanel(cols: HTMLElement[]): void {
+		const cards = cols.flatMap((c) => Array.from(c.children) as HTMLElement[]).map((el) => ({ el, h: el.offsetHeight, to: 0 }));
+		const sums = cols.map(() => 0);
+		for (const c of cards.slice().sort((a, b) => b.h - a.h)) {
+			c.to = sums.indexOf(Math.min(...sums));
+			sums[c.to] += c.h + this.gap;
+		}
+		// the column with the first note comes first
+		const by = (a: { el: HTMLElement }, b: { el: HTMLElement }) => Number(a.el.dataset.idx) - Number(b.el.dataset.idx);
+		cards.sort(by);
+		const seen = [...new Set(cards.map((c) => c.to))];
+		for (const c of cards) cols[seen.indexOf(c.to)].appendChild(c.el);
+		cols[0].parentElement!.classList.add("is-level");
+	}
+
+	/** The pinned note the panel belongs to: one marked big, else one with a picture. Its text lies on the panel itself. */
+	private panelLead(slice: NoteRef[], previews: Preview[]): number {
+		const big = slice.findIndex((n) => this.styleOf(n.id).big);
+		return big >= 0 ? big : slice.findIndex((n, i) => !!previews[i].image && !!this.host.resolveImage(previews[i].image!, n.id));
+	}
+
+	/**
+	 * Choose the big notes among shown[from, to). A note has it in itself, by a picture or by its length, and is
+	 * big if no other near it in the list has more of it. So there is about one to a screen, it doesn't matter
+	 * where on the board it lands, and new notes at the top change nothing further down.
+	 */
+	private async markBig(from: number, to: number): Promise<void> {
+		if (!this.host.look?.panel || this.colCount < 2) return this.bigIds.clear();
+		const reach = Math.min(12, Math.max(9, this.colCount * 2));
+		const first = Math.max(this.pinnedCount, from - reach);
+		const near = this.shown.slice(first, to + reach);
+		const weigh = await Promise.all(near.map(async (n) => {
+			if (this.styleOf(n.id).big === false) return 0;
+			const p = await this.previewFor(n);
+			if (p.image && this.host.resolveImage(p.image, n.id)) return 1e6 + p.length;
+			const list = p.lines.filter((l) => l.kind === "task" || l.kind === "bullet").length;
+			return p.length >= BIG_TEXT && list * 2 < p.lines.length && !isPlaceholderTitle(n.title) ? p.length : 0;
+		}));
+		for (let i = from; i < to && i < this.shown.length; i++) {
+			const at = i - first;
+			const w = weigh[at];
+			let big = w > 0;
+			for (let j = Math.max(0, at - reach); big && j <= at + reach && j < weigh.length; j++) if (weigh[j] > w || (weigh[j] === w && j < at)) big = false;
+			if (big || this.styleOf(this.shown[i].id).big) this.bigIds.add(this.shown[i].id);
+			else this.bigIds.delete(this.shown[i].id);
+		}
+	}
+
+	private isWide(id: string): boolean {
+		return this.bigIds.has(id);
+	}
+
+	/** Add a note at the end of the columns: in the shortest, or over the two neighbours that leave the smallest hole. */
+	private place(card: HTMLElement, id: string): void {
+		const end = (c: HTMLElement) => c.offsetTop + c.offsetHeight;
+		const wide = this.isWide(id);
+		card.classList.toggle("is-big", wide);
+		card.style.marginTop = card.style.marginBottom = "";
+		if (!wide) {
+			this.shortestColumn(this.columns).appendChild(card);
+			this.fitContent(card);
+			return;
+		}
+		const ends = this.columns.map(end);
+		let at = 0;
+		const cost = (i: number) => Math.max(ends[i], ends[i + 1]) + Math.abs(ends[i] - ends[i + 1]);
+		for (let i = 1; i < ends.length - 1; i++) if (cost(i) < cost(at)) at = i;
+		const [a, b] = [this.columns[at], this.columns[at + 1]];
+		const d = ends[at] - ends[at + 1];
+		a.appendChild(card);
+		if (d < 0) card.style.marginTop = -d + "px";
+		this.fitContent(card);
+		// the neighbour keeps the room the note takes over it
+		const hold = el("div", "yarn-hold", b);
+		hold.style.height = card.offsetHeight + Math.max(0, d) + "px";
 	}
 
 	// ---------- data ----------
@@ -843,6 +978,7 @@ export class Board {
 			const slice = this.shown.slice(this.rendered, this.rendered + Math.min(max, BATCH));
 			const start = this.rendered;
 			const previews = await Promise.all(slice.map((n) => this.previewFor(n)));
+			await this.markBig(start, start + slice.length);
 			if (gen !== this.generation) return; // layout was reset meanwhile
 			slice.forEach((note, i) => {
 				let card: HTMLElement;
@@ -853,9 +989,8 @@ export class Board {
 					return;
 				}
 				card.dataset.idx = String(start + i);
-				this.shortestColumn(this.columns).appendChild(card);
-				this.fitContent(card);
-				card.dataset.h = String(card.getBoundingClientRect().height);
+				this.place(card, note.id);
+				card.dataset.h = String(card.offsetHeight);
 			});
 			this.rendered += slice.length;
 		} finally {
@@ -874,17 +1009,31 @@ export class Board {
 		const slice = this.shown.slice(0, this.pinnedCount);
 		const previews = await Promise.all(slice.map((n) => this.previewFor(n)));
 		if (gen !== this.generation) return;
-		slice.forEach((note, i) => {
+		const lead = this.panel ? this.panelLead(slice, previews) : -1;
+		const order = slice.map((_, i) => i);
+		if (lead > 0) order.unshift(order.splice(lead, 1)[0]);
+		order.forEach((i) => {
+			const note = slice[i];
 			try {
 				const card = this.renderCard(note, previews[i]);
 				card.dataset.idx = String(i);
-				this.shortestColumn(this.pinnedColumns).appendChild(card);
+				card.classList.remove("is-big");
+				card.style.marginTop = "";
+				card.classList.toggle("is-lead", i === lead);
+				if (i === lead) this.panel!.prepend(card);
+				else this.shortestColumn(this.pinnedColumns).appendChild(card);
 				this.fitContent(card);
-				card.dataset.h = String(card.getBoundingClientRect().height);
+				card.dataset.h = String(card.offsetHeight);
 			} catch (e) {
 				console.error("Yarn: failed to render", note.id, e);
 			}
 		});
+		if (this.panel) {
+			// a panel with nothing but its own note needs no columns
+			if (order.length === 1 && lead === 0) this.pinnedColumns[0].parentElement!.remove();
+			else this.levelPanel(this.pinnedColumns);
+			for (const c of this.columns) if (c.offsetLeft < this.panel.offsetWidth) c.style.marginTop = this.panel.offsetHeight + this.gap + "px";
+		}
 	}
 
 	/**
@@ -900,37 +1049,57 @@ export class Board {
 			const from = Math.max(this.pinnedCount, this.start - BATCH);
 			const slice = this.shown.slice(from, this.start);
 			const previews = await Promise.all(slice.map((n) => this.previewFor(n)));
+			await this.markBig(from, this.start);
 			if (gen !== this.generation) return;
 			const row = this.columns[0].parentElement!;
 			const measure = el("div", "yarn-column yarn-measure", row);
-			measure.style.width = this.columns[0].offsetWidth + "px";
+			const one = this.columns[0].getBoundingClientRect().width;
 			const built: HTMLElement[] = [];
+			const heights: number[] = [];
 			slice.forEach((note, i) => {
 				try {
 					const card = this.renderCard(note, previews[i]);
 					card.dataset.idx = String(from + i);
 					card.classList.add("is-settled");
+					const wide = this.isWide(note.id);
+					card.classList.toggle("is-big", wide);
+					card.style.marginTop = card.style.marginBottom = "";
+					measure.style.width = (wide ? 2 * one + this.gap : one) + "px";
 					measure.appendChild(card);
 					this.fitContent(card);
+					heights.push(card.getBoundingClientRect().height);
 					built.push(card);
 				} catch (e) {
 					console.error("Yarn: failed to render", note.id, e);
 				}
 			});
-			const heights = built.map((c) => c.getBoundingClientRect().height);
 			measure.remove();
-			const v = this.spacers.map((sp) => -(parseFloat(sp.style.height) || 0));
+			// How far each column reaches up; those under the pinned panel start lower.
+			const down = this.columns.map((c) => parseFloat(c.style.marginTop) || 0);
+			const v = this.spacers.map((sp, i) => -(parseFloat(sp.style.height) || 0) - down[i]);
 			// Nearest-to-window first, each inserted at the top, so columns read newest → oldest.
 			for (let k = built.length - 1; k >= 0; k--) {
 				let c = 0;
 				for (let j = 1; j < v.length; j++) if (v[j] < v[c]) c = j;
-				const sp = this.spacers[c];
-				sp.parentElement!.insertBefore(built[k], sp.nextSibling);
-				built[k].dataset.h = String(heights[k]);
+				built[k].dataset.h = String(Math.round(heights[k]));
+				if (built[k].classList.contains("is-big")) {
+					// over two columns: level them, then the note in one and its room in the other
+					c = Math.min(c, v.length - 2);
+					const top = Math.max(v[c], v[c + 1]);
+					for (const j of [c, c + 1]) {
+						const it = j === c ? built[k] : el("div", "yarn-hold");
+						if (j > c) it.style.height = heights[k] + "px";
+						it.style.marginBottom = top - v[j] ? top - v[j] + "px" : "";
+						this.spacers[j].after(it);
+						v[j] = top + heights[k] + this.gap;
+					}
+					continue;
+				}
+				this.spacers[c].after(built[k]);
 				v[c] += heights[k] + this.gap;
 			}
-			const shift = Math.max(...v);
-			this.spacers.forEach((sp, i) => (sp.style.height = shift - v[i] + "px"));
+			const shift = Math.max(...v.map((x, i) => x + down[i]));
+			this.spacers.forEach((sp, i) => (sp.style.height = Math.max(0, shift - v[i] - down[i]) + "px"));
 			this.scroller.scrollTop += shift;
 			this.start = from;
 		} finally {
@@ -949,7 +1118,7 @@ export class Board {
 	/** A card grew after it was placed (an image loaded). If it's above the screen, keep the view still. */
 	private cardGrew(card: HTMLElement): void {
 		const before = Number(card.dataset.h || 0);
-		const now = card.getBoundingClientRect().height;
+		const now = card.offsetHeight; // not its size on screen, which moves while it fades in
 		card.dataset.h = String(now);
 		const delta = now - before;
 		if (!delta || !before) return;
@@ -1090,7 +1259,7 @@ export class Board {
 
 	private shortestColumn(cols: HTMLElement[]): HTMLElement {
 		let best = cols[0];
-		for (const c of cols) if (c.offsetHeight < best.offsetHeight) best = c;
+		for (const c of cols) if (c.offsetTop + c.offsetHeight < best.offsetTop + best.offsetHeight) best = c;
 		return best;
 	}
 
@@ -1117,7 +1286,10 @@ export class Board {
 				img.alt = "";
 				img.src = url;
 				img.addEventListener("error", () => img.remove());
-				img.addEventListener("load", () => this.cardGrew(card));
+				img.addEventListener("load", () => {
+					if (this.host.look?.panel) pictureTone(img, card);
+					this.cardGrew(card);
+				});
 			}
 		}
 		const body = el("div", "yarn-card-body", card);
@@ -1166,6 +1338,10 @@ export class Board {
 
 		// A line or two without a title is the whole note: looks may set it large.
 		if (hideTitle && !p.image && !p.truncated && p.lines.length > 0 && p.lines.length <= 2 && p.lines.every((l) => l.kind === "text") && p.lines.reduce((n, l) => n + l.text.length, 0) <= 90) card.classList.add("is-short");
+
+		// A title alone, or with a few words under it, has room for large type too.
+		const words = p.lines.reduce((n, l) => n + l.text.length, 0);
+		if (!hideTitle && !p.image && !p.truncated && note.title.length <= 110 && p.lines.length <= 1 && words <= 48 && p.lines.every((l) => l.kind === "text")) card.classList.add(words ? "is-brief" : "is-title");
 
 		this.renderTags(card, note.id);
 		this.styleCard(card, note.id);
@@ -1515,6 +1691,16 @@ export class Board {
 			this.closeSheet();
 			void this.togglePin(id);
 		});
+		if (this.host.look?.panel) {
+			const big = current().big ?? this.isWide(id);
+			const bigBtn = el("button", "yarn-sheet-action", actions);
+			this.host.icon(el("span", "yarn-sheet-action-icon", bigBtn), big ? "minimize-2" : "maximize-2");
+			el("span", "", bigBtn, big ? "Normal size" : "Make big");
+			bigBtn.addEventListener("click", () => {
+				this.closeSheet();
+				void apply({ big: !big }).then(() => this.relayout(true));
+			});
+		}
 		const del = el("button", "yarn-sheet-action mod-warning", actions);
 		this.host.icon(el("span", "yarn-sheet-action-icon", del), "trash-2");
 		const delLabel = el("span", "", del, "Delete");

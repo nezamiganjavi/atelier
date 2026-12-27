@@ -67,3 +67,45 @@ export function lookWeave(): { title: string; bodies: Record<string, string>; co
 	};
 	return { title: "Half a House", bodies, colors, model };
 }
+
+/** Another board of invented notes: nearly all plain and full of text, long tag names, six pinned, a few colours, one picture. */
+const T = "\n\n#lanternkeeper";
+const P = "\n\n#fieldnotes";
+export const PLAIN_NOTES: typeof LOOK_NOTES = [
+	{ title: "Harbour scenes", body: "Fog, then bells" + T, style: { pinned: true } },
+	{ title: "Voice", body: "Second person?" + T, style: { pinned: true } },
+	{ title: "To cut", body: "The whole regatta" + T, style: { pinned: true } },
+	{ title: "Nobody in this town ever says what the light is for", body: T, style: { pinned: true, color: "dusk", wallpaper: "grid" } },
+	{ title: "The keeper", body: "Counts steps out loud. Has never once been asked why, and is a little hurt by it.\n\nKeeps two watches, both wrong." + T, style: { pinned: true, color: "sage", wallpaper: "aurora" } },
+	{ title: "Before the draft goes out", body: "- [x] Name the ferry\n- [x] Fix the tides\n- [ ] Ines needs a last scene\n- [ ] Print and read aloud\n- [ ] Cut ten pages" + T, style: { pinned: true, color: "sand", wallpaper: "leaves" } },
+	{ title: "Ines on the breakwater", body: "She walks to the end because it is the only straight line in town. Everyone else assumes a reason: a man, a boat, a loss.\n\nThe truth is she likes having to turn around." + T },
+	{ title: "The bell is a character", body: "It should be late in the first chapter, early in the third, and exactly on time only once, when nobody is there to hear it. Let the reader notice before the keeper does.\n\nDo not explain it. If somebody has to explain it, the scene around it is not working yet." + T },
+	{ title: "Low tide", body: "![[wheat.jpg]]\n\nThe field behind the slipway, just before the wind got up." + P },
+	{ title: "What the pilot boat men talk about", body: "Diesel. The price of rope. Whose nephew has moved back and why he says he has. Never the weather, which surprised me, until one of them said talking about it is how you get it.\n\nThey fall silent when the ferry passes. All of them, every time, and nobody remarks on it." + P },
+	{ title: "2026-12-20T08_10_00", body: "The sea does not repeat itself, it insists." + T },
+	{ title: "Structure, again", body: "Three parts, and the middle one is told backwards. Start with the lamp already out and work back to the evening someone decided to let it go out.\n\nPart one is everybody's guess. Part three is the ledger, which has been lying in plain sight since the second page." + T },
+	{ title: "Ferry timetable", body: "- [x] Winter hours\n- [ ] Does the 6:40 still run\n- [ ] Ask about the dog" + P },
+	{ title: "Overheard at the chandlery", body: "“It's not broken, it's resting.”\n\n“You said that about your marriage.”\n\n“And was I wrong?”" + P },
+	{ title: "Ines and the inspector", body: "He asks how long the lamp was out. She says she was asleep. He writes that down, looks at her boots, which are wet, and writes nothing else.\n\nBoth of them know. It is the politest scene in the book and should be the most frightening." + T + " #dialogue" },
+	{ title: "Words for grey", body: "Pewter, gull, ash, slate, dishwater, the inside of a mussel shell. Give each of them to one person and never swap." + T },
+	{ title: "A better reason for the fog", body: "Right now it is there because I want it. It should be there because the town needs it, once a year, to forgive itself." + T },
+	{ title: "Dentist", body: "Thursday 9:15" },
+	{ title: "The ledger", body: "Entries get shorter as the winter goes on. By February there is only a date and a tick. In March the ticks lean over.\n\nThe one long entry is about a bird that sat on the rail for an hour, and it is the only time the keeper writes the word we." + T },
+	{ title: "Things the town will not sell you", body: "A map with the old channel on it. A straight answer. Candles, in August.\n\nEverything else is in the window with a price turned face down." + T },
+	{ title: "On second person", body: "It works for the storm because in a storm there is nobody else. It does not work for the kitchen, where there are always too many people and one of them is Aunt Pell.\n\nTry the storm alone and see whether anyone misses it elsewhere." + T + " #craft" },
+	{ title: "Aunt Pell", body: "Reads the paper from the back. Has outlived three clocks. Knew about the lamp from the first night and has been waiting, with great enjoyment, for someone to ask her." + T },
+	{ title: "The storm chapter should not have a storm in it", body: T },
+	{ title: "Walk to the point", body: "Two hours there, one back, which nobody can account for. Heather, then gorse, then nothing. A bench with no view, facing inland, and a plaque worn completely smooth." + P },
+	{ title: "The last page", body: "She climbs up. She does not light it. She cleans the glass, all of it, the way he showed her, and goes down again.\n\nIn the morning someone else will have to decide, and the book is over before we learn who." + T },
+	{ title: "Smells", body: "Tar, wet wool, oranges from the ferry café, hot dust on the lamp." + T },
+	{ title: "Shopping", body: "- [ ] Lentils\n- [ ] Lemons\n- [x] Bin bags\n- [ ] Good butter" },
+	{ title: "Why the keeper stays", body: "Not duty. He tried to leave once, got as far as the mainland station, and found that everyone there was walking at the wrong speed.\n\nHe has never told this to anyone and will tell it to the inspector, who does not write it down." + T },
+	{ title: "2026-12-11T21_40_00", body: "Everyone is somebody's weather." + T },
+	{ title: "Letter that is never sent", body: "It is found in the oil store, folded into the shape of a boat. It says sorry, but not what for. It is addressed to the whole town, with the correct postage." + T },
+	{ title: "Chapter lengths", body: "One, 4,200 words\nTwo, 3,900\nThree, 7,100 (no)\nFour, 2,600" + T },
+	{ title: "Notes from the museum", body: "The old lens weighs more than a car and could be turned with one finger, because it floats on mercury. The keepers went quietly mad and nobody connected the two for a hundred years.\n\nThe guide said this cheerfully, with one finger on the lens." + P },
+	{ title: "Ines, age nine", body: "She holds the door for a wave." + T },
+	{ title: "Titles", body: "The Lantern Keeper\nA Light for Nobody\nMercury\nWhat the Light Is For" + T },
+	{ title: "The inspector's hotel", body: "Room four, over the kitchen. He can hear everything they say about him and corrects it, softly, to the wallpaper." + T },
+	{ title: "Question for the reader group", body: "At what point did you know? If anybody says before the ledger, the oil can in chapter two has to go." + T },
+];

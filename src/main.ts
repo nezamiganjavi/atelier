@@ -42,6 +42,7 @@ const WEAVE_ICON = "waypoints";
 const COLOR_KEY = "card-color";
 const WALLPAPER_KEY = "card-wallpaper";
 const PINNED_KEY = "card-pinned";
+const BIG_KEY = "card-big";
 /** On a weave's note: its ID, and the tag notes were last added from. */
 const WEAVE_ID_KEY = "weave-id";
 const WEAVE_TAG_KEY = "weave-tag";
@@ -129,7 +130,7 @@ interface YarnSettings {
 }
 
 /** The Default theme's board: roomier cards that fill the width, and the row of tags. */
-const DEFAULT_LOOK: BoardLook = { card: 264, maxCard: 360, gap: 18, tagRow: true };
+const DEFAULT_LOOK: BoardLook = { card: 250, maxCard: 360, gap: 16, tagRow: true, panel: true };
 
 const DEFAULTS: YarnSettings = {
 	openOnStartup: true,
@@ -814,7 +815,7 @@ export default class YarnPlugin extends Plugin {
 		const pinned = pin === undefined || pin === null ? keep.pinned : pin === true || pin === "true";
 		const ownColor = str(fm?.[COLOR_KEY]);
 		const color = ownColor === "none" ? undefined : ownColor ?? keep.color;
-		return { color, wallpaper: str(fm?.[WALLPAPER_KEY]), pinned };
+		return { color, wallpaper: str(fm?.[WALLPAPER_KEY]), pinned, big: typeof fm?.[BIG_KEY] === "boolean" ? fm[BIG_KEY] : undefined };
 	}
 
 	async setStyle(id: string, patch: NoteStyle): Promise<void> {
@@ -836,6 +837,10 @@ export default class YarnPlugin extends Plugin {
 					if (patch.pinned) fm[PINNED_KEY] = true;
 					else if (keep.pinned) fm[PINNED_KEY] = false;
 					else delete fm[PINNED_KEY];
+				}
+				if ("big" in patch) {
+					if (typeof patch.big === "boolean") fm[BIG_KEY] = patch.big;
+					else delete fm[BIG_KEY];
 				}
 			},
 			{ mtime: f.stat.mtime },
@@ -1533,7 +1538,7 @@ class YarnSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Global theme")
-			.setDesc("The look of the board and of weaves. Basic follows your Obsidian theme. Default is a new look still being tried out: white notes on soft lavender, knitted cloth for coloured ones. Resonance is a white surface whose notes rise out of it on soft coloured light.")
+			.setDesc("The look of the board and of weaves. Basic follows your Obsidian theme. Default is a new look still being tried out: white notes on soft lavender, strong colours, and pinned notes on one panel. Resonance is a white surface whose notes rise out of it on soft coloured light.")
 			.addDropdown((d) =>
 				d
 					.addOptions({ basic: "Basic", default: "Default (Experimental)", resonance: "Resonance (Beta)" })
