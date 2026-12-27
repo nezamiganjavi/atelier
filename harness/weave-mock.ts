@@ -54,6 +54,9 @@ const save = (m: WeaveModel) => {
 	log("saved " + new Date().toLocaleTimeString());
 };
 
+/** Notes marked as taken in, as "note id". */
+const stamps = new Set<string>();
+
 const host: WeaveHost = {
 	title: "A Portrait of Lalka by Milād",
 	info: (link) => ({ title: /^\d{4}-/.test(link) ? "" : link, missing: !(link in BODIES) }),
@@ -107,13 +110,20 @@ const host: WeaveHost = {
 		BODIES[link] ??= "The last one. They stand outside though it is cold.";
 		return { link, here: have.find((l) => keyOf(l) === keyOf(link)) };
 	},
-	linkNote: async (link, m) => {
+	// ?pick= stands in here too: three tagged notes, all ticked
+	pickTagged: async (from) => ({ id: from.id ?? "lom", tag: from.tag ?? "Stories/lalka", links: ["Tagged one", "Tagged two", "Tagged three"].map((n) => ((BODIES[n] ??= "From the tag."), n)), here: ["The bill"] }),
+	stamp: async (links, id) => {
+		const fresh = links.filter((l) => !stamps.has(l + " " + id));
+		for (const l of fresh) stamps.add(l + " " + id);
+		return { failed: 0, undo: async () => fresh.forEach((l) => stamps.delete(l + " " + id)) };
+	},
+	linkNotes: async (links, m) => {
 		const before = note;
-		const after = (note = replaceBlock(addLink(note, link, params.get("heading") ?? ""), serializeWeave(m)));
-		log("linked " + link);
+		const after = (note = replaceBlock(links.reduce((t, l) => addLink(t, l, params.get("heading") ?? ""), note), serializeWeave(m)));
+		log("linked " + links.join(", "));
 		return async (back) => {
-			note = unaddLink(note, before, after, link, serializeWeave(back));
-			log("unlinked " + link);
+			note = unaddLink(note, before, after, links, serializeWeave(back));
+			log("unlinked " + links.join(", "));
 		};
 	},
 	ui,
@@ -134,6 +144,7 @@ const weave = new Weave(document.getElementById("app") as HTMLElement, host, fir
 Object.assign(window, {
 	weave,
 	getNote: () => note,
+	stamps,
 	/** Simulate editing the note outside the board, e.g. `editNote(n => n.replace("[[Tram bell]]", ""))`. */
 	editNote: (fn: (n: string) => string) => {
 		note = fn(note);

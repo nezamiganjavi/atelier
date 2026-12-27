@@ -2536,3 +2536,14 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 .yarn-pick-here { flex: none; margin-left: auto; font-size: var(--font-ui-smaller, 12px); color: var(--text-muted); }
 .yarn-pick-text { font-size: var(--font-ui-smaller, 12px); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .yarn-pick-text:empty { display: none; }
+
+/* ---------- adding notes from a tag: a list to tick ---------- */
+.yarn-tagged .modal-content { display: flex; flex-direction: column; min-height: 0; }
+.yarn-tagged-head { display: flex; justify-content: flex-end; margin: 4px 0; min-height: 28px; }
+.yarn-tagged-list { flex: 1 1 auto; min-height: 120px; max-height: 46vh; overflow-y: auto; border-top: 1px solid var(--background-modifier-border); border-bottom: 1px solid var(--background-modifier-border); }
+.yarn-tagged-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 4px; cursor: pointer; }
+.yarn-tagged-row + .yarn-tagged-row { border-top: 1px solid var(--background-modifier-border); }
+.yarn-tagged-row input[type="checkbox"] { flex: none; margin: 3px 0 0; }
+.yarn-tagged-text { flex: 1; min-width: 0; }
+.yarn-tagged-title { overflow-wrap: anywhere; line-height: 1.35; }
+.yarn-tagged-none { padding: 24px 4px; color: var(--text-muted); text-align: center; }

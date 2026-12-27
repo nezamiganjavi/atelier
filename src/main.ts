@@ -1,10 +1,6 @@
 import {
 	App,
 	FuzzySuggestModal,
-	SuggestModal,
-	SearchResult,
-	prepareFuzzySearch,
-	renderResults,
 	ItemView,
 	MarkdownView,
 	Notice,
@@ -33,7 +29,8 @@ import { FAB_PRESETS } from "./palette";
 import { buildPreview, isPlaceholderTitle } from "./preview";
 import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, liveSkin } from "./weave";
 import { attachFeel, openFrom } from "./feel";
-import { WeaveModel, addLink, allItems, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, uncutLinks } from "./weavemodel";
+import { WeaveModel, addLink, allItems, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
+import { NotePicker, TaggedPicker } from "./pickers";
 
 export const VIEW_TYPE = "yarn-view";
 export const WEAVE_VIEW = "yarn-weave";
@@ -663,7 +660,7 @@ export default class YarnPlugin extends Plugin {
 	}
 
 	/** All tags on a note exactly as Obsidian sees them, without "#". */
-	private rawTags(id: string): string[] {
+	rawTags(id: string): string[] {
 		const f = this.file(id);
 		const cache = f ? this.app.metadataCache.getFileCache(f) : null;
 		return ((cache && getAllTags(cache)) ?? []).map((t) => t.replace(/^#/, "")).filter(Boolean);
@@ -1159,7 +1156,13 @@ class WeaveView extends ItemView {
 				const f = await new NotePicker(this.app, p, file, (d) => here.has(d.path)).pick();
 				return f && { link: this.app.metadataCache.fileToLinktext(f, file.path, true), here: here.get(f.path) };
 			},
-			linkNote: (link, m) => this.linkNote(link, m),
+			linkNotes: (links, m) => this.linkNotes(links, m),
+			pickTagged: async (from, have) => {
+				const link = (f: TFile) => this.app.metadataCache.fileToLinktext(f, file.path, true);
+				const got = await new TaggedPicker(this.app, p, file, from, new Set(have.map(p.weaveKey(file)))).pick();
+				return got && { id: got.id, tag: got.tag, links: got.add.map(link), here: got.here.map(link) };
+			},
+			stamp: (links, id) => this.stamp(links, id),
 			get fabColor() {
 				return p.settings.fabColor;
 			},
@@ -1261,8 +1264,8 @@ class WeaveView extends ItemView {
 		return model;
 	}
 
-	/** Link a note the vault already has in this note and write the weave with it, in one go. Returns how to undo that. */
-	private async linkNote(link: string, model: WeaveModel): Promise<((m: WeaveModel) => Promise<void>) | null> {
+	/** Link notes the vault already has in this note and write the weave with them, in one go. Returns how to undo that. */
+	private async linkNotes(links: string[], model: WeaveModel): Promise<((m: WeaveModel) => Promise<void>) | null> {
 		const file = this.file;
 		if (!file) return null;
 		window.clearTimeout(this.saveTimer);
@@ -1271,7 +1274,8 @@ class WeaveView extends ItemView {
 		let before = "", after = "";
 		await this.app.vault.process(file, (text) => {
 			before = text;
-			after = replaceBlock(addLink(text, link, this.plugin.settings.weave.addHeading ?? ""), body);
+			const heading = this.plugin.settings.weave.addHeading ?? "";
+			after = replaceBlock(links.reduce((t, l) => addLink(t, l, heading), text), body);
 			return after;
 		});
 		this.lastBody = body;
@@ -1280,8 +1284,50 @@ class WeaveView extends ItemView {
 			window.clearTimeout(this.saveTimer);
 			this.pendingModel = null;
 			const back = serializeWeave(m);
-			await this.app.vault.process(file, (now) => unaddLink(now, before, after, link, back));
+			await this.app.vault.process(file, (now) => unaddLink(now, before, after, links, back));
 			this.lastBody = back;
+		};
+	}
+
+	/**
+	 * Give each note the property `<id>_triaged` with today's date, unless it has one. The notes keep their modified
+	 * time, as when a card is coloured. A note whose properties can't be read is left alone and counted.
+	 */
+	private async stamp(links: string[], id: string): Promise<{ failed: number; undo: () => Promise<void> }> {
+		const now = new Date(), two = (n: number) => String(n).padStart(2, "0");
+		const today = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+		const name = triagedKey(id);
+		const write = (f: TFile, fn: (fm: Record<string, unknown>) => void) =>
+			this.app.fileManager.processFrontMatter(f, fn, { mtime: f.stat.mtime });
+		const undo: Array<() => Promise<void>> = [];
+		let failed = 0;
+		for (const link of links) {
+			const f = this.dest(link);
+			if (!f) continue; // a link to a note not written yet
+			try {
+				await write(f, (fm) => {
+					const key = Object.keys(fm).find((k) => k.toLowerCase() === name.toLowerCase()) ?? name;
+					const had = key in fm, was = fm[key];
+					if (was) return;
+					fm[key] = today;
+					undo.push(() =>
+						write(f, (cur) => {
+							if (cur[key] !== today) return; // changed by hand since
+							if (had) cur[key] = was;
+							else delete cur[key];
+						}),
+					);
+				});
+			} catch (e) {
+				console.error("Yarn: could not mark", f.path, e);
+				failed++;
+			}
+		}
+		return {
+			failed,
+			undo: async () => {
+				for (const u of undo) await u();
+			},
 		};
 	}
 
@@ -1338,99 +1384,6 @@ class ImagePicker extends FuzzySuggestModal<TFile> {
 	onClose(): void {
 		super.onClose();
 		// onChooseItem fires after close on some versions; wait a tick before reporting "cancelled".
-		window.setTimeout(() => {
-			if (!this.chosen) this.resolve(null);
-		}, 50);
-	}
-}
-
-interface NoteHit {
-	file: TFile;
-	/** Where the title matched, for highlighting. */
-	match: SearchResult | null;
-	/** What was looked for, when it was found in the note's text and not in its title. */
-	inText?: string;
-}
-
-/** Pick any note of the vault, the way Obsidian's quick switcher does: recent notes first, then titles as you type, then notes that say it. */
-class NotePicker extends SuggestModal<NoteHit> {
-	private resolve: (v: TFile | null) => void = () => {};
-	private chosen = false;
-	private files: Array<{ file: TFile; title: string }>;
-	private recent: TFile[];
-
-	constructor(app: App, private plugin: YarnPlugin, source: TFile, private isHere: (f: TFile) => boolean) {
-		super(app);
-		this.limit = 60;
-		this.setPlaceholder("Find a note to add");
-		this.emptyStateText = "No notes found";
-		const all = app.vault.getMarkdownFiles().filter((f) => f !== source);
-		this.files = all.map((file) => ({ file, title: NotePicker.fold(file.basename) }));
-		const opened = app.workspace.getLastOpenFiles();
-		const rank = (f: TFile) => (opened.indexOf(f.path) + 1 || Infinity);
-		const age = new Map(all.map((f) => [f, rank(f)]));
-		this.recent = all.sort((a, b) => {
-			const x = age.get(a) as number, y = age.get(b) as number;
-			return x === y ? b.stat.mtime - a.stat.mtime : x - y;
-		});
-	}
-	/** Lowercase and without accents, so "milad" finds "Milād". */
-	private static fold(s: string): string {
-		return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-	}
-	pick(): Promise<TFile | null> {
-		return new Promise((res) => {
-			this.resolve = res;
-			this.open();
-		});
-	}
-	getSuggestions(query: string): NoteHit[] {
-		const q = query.trim();
-		if (!q) return this.recent.slice(0, this.limit).map((file) => ({ file, match: null }));
-		const folded = NotePicker.fold(q), plain = q.toLowerCase();
-		const search = prepareFuzzySearch(folded);
-		const hits: NoteHit[] = [];
-		const rest: TFile[] = [];
-		for (const { file, title } of this.files) {
-			const match = search(title);
-			if (match) hits.push({ file, match });
-			else rest.push(file);
-		}
-		hits.sort((a, b) => (b.match as SearchResult).score - (a.match as SearchResult).score);
-		// the board's search index: what it has read so far, so nothing is waited for while typing
-		if (q.length > 2)
-			for (const file of rest) {
-				if (hits.length >= this.limit) break;
-				const text = this.plugin.searchIndex.text({ id: file.path, title: file.basename, mtime: file.stat.mtime });
-				if (text && (text.includes(plain) || text.includes(folded))) hits.push({ file, match: null, inText: folded });
-			}
-		return hits;
-	}
-	renderSuggestion(hit: NoteHit, el: HTMLElement): void {
-		const { file, match, inText } = hit;
-		el.addClass("yarn-pick");
-		const top = el.createDiv({ cls: "yarn-pick-title" });
-		const name = top.createSpan();
-		// (an accent typed as its own character shifts the places, so such a title is shown plain)
-		if (match && NotePicker.fold(file.basename).length === file.basename.length) renderResults(name, file.basename, match);
-		else name.setText(file.basename);
-		if (this.isHere(file)) top.createSpan({ cls: "yarn-pick-here", text: "In this weave" });
-		const sub = el.createDiv({ cls: "yarn-pick-text" });
-		void this.app.vault.cachedRead(file).then((md) => {
-			const lines = buildPreview(md, file.basename, inText ? 400 : 3).lines.map((l) => l.text);
-			const line = inText && lines.find((l) => NotePicker.fold(l).includes(inText));
-			if (!line) return sub.setText(lines.join(" ").slice(0, 160));
-			const from = Math.max(0, NotePicker.fold(line).indexOf(inText as string) - 30);
-			sub.setText((from ? "…" : "") + line.slice(from, from + 160));
-		});
-	}
-	onChooseSuggestion(hit: NoteHit): void {
-		this.chosen = true;
-		this.resolve(hit.file);
-	}
-	onClose(): void {
-		super.onClose();
-		// the choice is reported after the close; wait a tick before reporting "cancelled"
 		window.setTimeout(() => {
 			if (!this.chosen) this.resolve(null);
 		}, 50);
