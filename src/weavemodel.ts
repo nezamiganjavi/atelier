@@ -387,6 +387,27 @@ export function uncutLinks(now: string, before: string, after: string, links: st
 // ---------- adding a link to the note ----------
 
 /**
+ * Take back a link that `addLink` added: if the note outside the weave block is still as the add left it, return
+ * it to how it was before (a heading made for the link goes too). If it was edited since, only the list line that
+ * was added is removed, and nothing when that line is no longer there. The block is set to `body` either way.
+ */
+export function unaddLink(now: string, before: string, after: string, link: string, body: string): string {
+	const outside = (t: string) => {
+		const b = findBlock(t);
+		return b ? t.slice(0, b.start) + "\u0000" + t.slice(b.end) : t;
+	};
+	if (outside(now) === outside(after)) return replaceBlock(before, body);
+	const lines = now.split("\n");
+	let fence = false, at = -1;
+	lines.forEach((l, i) => {
+		if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+		else if (!fence && l.replace(/\s+$/, "") === `- [[${link}]]`) at = i;
+	});
+	if (at >= 0) lines.splice(at, 1);
+	return replaceBlock(lines.join("\n"), body);
+}
+
+/**
  * Add a link to a new note as a list item: at the end of the note, or, when `heading` is given, at the end of
  * that heading's section (the heading is made at the end of the note if the note has none by that name).
  * Headings inside code blocks, the weave block's scenes among them, do not count.

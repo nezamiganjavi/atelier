@@ -1,6 +1,10 @@
 import {
 	App,
 	FuzzySuggestModal,
+	SuggestModal,
+	SearchResult,
+	prepareFuzzySearch,
+	renderResults,
 	ItemView,
 	MarkdownView,
 	Notice,
@@ -29,7 +33,7 @@ import { FAB_PRESETS } from "./palette";
 import { buildPreview, isPlaceholderTitle } from "./preview";
 import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, liveSkin } from "./weave";
 import { attachFeel, openFrom } from "./feel";
-import { WeaveModel, addLink, allItems, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, uncutLinks } from "./weavemodel";
+import { WeaveModel, addLink, allItems, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, uncutLinks } from "./weavemodel";
 
 export const VIEW_TYPE = "yarn-view";
 export const WEAVE_VIEW = "yarn-weave";
@@ -1149,6 +1153,13 @@ class WeaveView extends ItemView {
 					},
 			snip: (link, m) => this.snip(link, m),
 			addNote: (place) => this.addNote(place),
+			pickNote: async (have) => {
+				const keyOf = p.weaveKey(file);
+				const here = new Map(have.map((l) => [keyOf(l), l]));
+				const f = await new NotePicker(this.app, p, file, (d) => here.has(d.path)).pick();
+				return f && { link: this.app.metadataCache.fileToLinktext(f, file.path, true), here: here.get(f.path) };
+			},
+			linkNote: (link, m) => this.linkNote(link, m),
 			get fabColor() {
 				return p.settings.fabColor;
 			},
@@ -1250,6 +1261,30 @@ class WeaveView extends ItemView {
 		return model;
 	}
 
+	/** Link a note the vault already has in this note and write the weave with it, in one go. Returns how to undo that. */
+	private async linkNote(link: string, model: WeaveModel): Promise<((m: WeaveModel) => Promise<void>) | null> {
+		const file = this.file;
+		if (!file) return null;
+		window.clearTimeout(this.saveTimer);
+		this.pendingModel = null;
+		const body = serializeWeave(model);
+		let before = "", after = "";
+		await this.app.vault.process(file, (text) => {
+			before = text;
+			after = replaceBlock(addLink(text, link, this.plugin.settings.weave.addHeading ?? ""), body);
+			return after;
+		});
+		this.lastBody = body;
+		return async (m) => {
+			if (this.file !== file) return;
+			window.clearTimeout(this.saveTimer);
+			this.pendingModel = null;
+			const back = serializeWeave(m);
+			await this.app.vault.process(file, (now) => unaddLink(now, before, after, link, back));
+			this.lastBody = back;
+		};
+	}
+
 	/** The note was modified: by us (ignored), or by the user or a sync (links may have come or gone). */
 	sourceChanged(): void {
 		window.clearTimeout(this.reloadTimer);
@@ -1303,6 +1338,99 @@ class ImagePicker extends FuzzySuggestModal<TFile> {
 	onClose(): void {
 		super.onClose();
 		// onChooseItem fires after close on some versions; wait a tick before reporting "cancelled".
+		window.setTimeout(() => {
+			if (!this.chosen) this.resolve(null);
+		}, 50);
+	}
+}
+
+interface NoteHit {
+	file: TFile;
+	/** Where the title matched, for highlighting. */
+	match: SearchResult | null;
+	/** What was looked for, when it was found in the note's text and not in its title. */
+	inText?: string;
+}
+
+/** Pick any note of the vault, the way Obsidian's quick switcher does: recent notes first, then titles as you type, then notes that say it. */
+class NotePicker extends SuggestModal<NoteHit> {
+	private resolve: (v: TFile | null) => void = () => {};
+	private chosen = false;
+	private files: Array<{ file: TFile; title: string }>;
+	private recent: TFile[];
+
+	constructor(app: App, private plugin: YarnPlugin, source: TFile, private isHere: (f: TFile) => boolean) {
+		super(app);
+		this.limit = 60;
+		this.setPlaceholder("Find a note to add");
+		this.emptyStateText = "No notes found";
+		const all = app.vault.getMarkdownFiles().filter((f) => f !== source);
+		this.files = all.map((file) => ({ file, title: NotePicker.fold(file.basename) }));
+		const opened = app.workspace.getLastOpenFiles();
+		const rank = (f: TFile) => (opened.indexOf(f.path) + 1 || Infinity);
+		const age = new Map(all.map((f) => [f, rank(f)]));
+		this.recent = all.sort((a, b) => {
+			const x = age.get(a) as number, y = age.get(b) as number;
+			return x === y ? b.stat.mtime - a.stat.mtime : x - y;
+		});
+	}
+	/** Lowercase and without accents, so "milad" finds "Milād". */
+	private static fold(s: string): string {
+		return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+	}
+	pick(): Promise<TFile | null> {
+		return new Promise((res) => {
+			this.resolve = res;
+			this.open();
+		});
+	}
+	getSuggestions(query: string): NoteHit[] {
+		const q = query.trim();
+		if (!q) return this.recent.slice(0, this.limit).map((file) => ({ file, match: null }));
+		const folded = NotePicker.fold(q), plain = q.toLowerCase();
+		const search = prepareFuzzySearch(folded);
+		const hits: NoteHit[] = [];
+		const rest: TFile[] = [];
+		for (const { file, title } of this.files) {
+			const match = search(title);
+			if (match) hits.push({ file, match });
+			else rest.push(file);
+		}
+		hits.sort((a, b) => (b.match as SearchResult).score - (a.match as SearchResult).score);
+		// the board's search index: what it has read so far, so nothing is waited for while typing
+		if (q.length > 2)
+			for (const file of rest) {
+				if (hits.length >= this.limit) break;
+				const text = this.plugin.searchIndex.text({ id: file.path, title: file.basename, mtime: file.stat.mtime });
+				if (text && (text.includes(plain) || text.includes(folded))) hits.push({ file, match: null, inText: folded });
+			}
+		return hits;
+	}
+	renderSuggestion(hit: NoteHit, el: HTMLElement): void {
+		const { file, match, inText } = hit;
+		el.addClass("yarn-pick");
+		const top = el.createDiv({ cls: "yarn-pick-title" });
+		const name = top.createSpan();
+		// (an accent typed as its own character shifts the places, so such a title is shown plain)
+		if (match && NotePicker.fold(file.basename).length === file.basename.length) renderResults(name, file.basename, match);
+		else name.setText(file.basename);
+		if (this.isHere(file)) top.createSpan({ cls: "yarn-pick-here", text: "In this weave" });
+		const sub = el.createDiv({ cls: "yarn-pick-text" });
+		void this.app.vault.cachedRead(file).then((md) => {
+			const lines = buildPreview(md, file.basename, inText ? 400 : 3).lines.map((l) => l.text);
+			const line = inText && lines.find((l) => NotePicker.fold(l).includes(inText));
+			if (!line) return sub.setText(lines.join(" ").slice(0, 160));
+			const from = Math.max(0, NotePicker.fold(line).indexOf(inText as string) - 30);
+			sub.setText((from ? "…" : "") + line.slice(from, from + 160));
+		});
+	}
+	onChooseSuggestion(hit: NoteHit): void {
+		this.chosen = true;
+		this.resolve(hit.file);
+	}
+	onClose(): void {
+		super.onClose();
+		// the choice is reported after the close; wait a tick before reporting "cancelled"
 		window.setTimeout(() => {
 			if (!this.chosen) this.resolve(null);
 		}, 50);

@@ -2,7 +2,7 @@
 // seed / parse / reconcile / save path as in Obsidian. Not shipped in the plugin.
 import { Weave, WeaveHost, WeaveUi } from "../src/weave";
 import { attachFeel } from "../src/feel";
-import { addLink, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, uncutLinks, WItem, WeaveModel } from "../src/weavemodel";
+import { addLink, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, uncutLinks, WItem, WeaveModel } from "../src/weavemodel";
 
 const BODIES: Record<string, string> = {
 	"He arrives early": "Walks the block twice. Buys a newspaper he can't read.",
@@ -100,6 +100,21 @@ const host: WeaveHost = {
 		note = replaceBlock(addLink(note, name, params.get("heading") ?? ""), serializeWeave(m));
 		log("new note " + name);
 		return m;
+	},
+	// ?pick=Name: the note the picker "chooses"
+	pickNote: async (have) => {
+		const link = params.get("pick") ?? "The ferry home";
+		BODIES[link] ??= "The last one. They stand outside though it is cold.";
+		return { link, here: have.find((l) => keyOf(l) === keyOf(link)) };
+	},
+	linkNote: async (link, m) => {
+		const before = note;
+		const after = (note = replaceBlock(addLink(note, link, params.get("heading") ?? ""), serializeWeave(m)));
+		log("linked " + link);
+		return async (back) => {
+			note = unaddLink(note, before, after, link, serializeWeave(back));
+			log("unlinked " + link);
+		};
 	},
 	ui,
 	flags: { ...(params.get("bmin") ? { "basket:closed": true } : {}), ...(params.get("hide") ? { "sides:hidden": true } : {}) },
