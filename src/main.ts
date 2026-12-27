@@ -26,6 +26,7 @@ import {
 	Scope,
 } from "obsidian";
 import { Board, BoardHost, BoardState, NoteRef, NoteStyle, SearchTiming } from "./board";
+import { FLOAT_ICON, FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
 import { readSyncStatus, watchSyncStatus } from "./syncstatus";
 import { FAB_PRESETS } from "./palette";
@@ -119,6 +120,8 @@ interface YarnSettings {
 	pullProps: boolean;
 	/** Which properties, one name per line. */
 	pullPropNames: string;
+	/** Desktop: the shortcut that goes between the floating window and the app in use before it. */
+	floatKey: string;
 	weave: WeaveUi;
 	/** Per note path: which scenes are folded and which loose strips are minimized. */
 	weaveFlags: Record<string, Record<string, boolean>>;
@@ -149,6 +152,7 @@ const DEFAULTS: YarnSettings = {
 	pullTags: false,
 	pullProps: false,
 	pullPropNames: "created",
+	floatKey: "Ctrl+Shift+Y",
 	weave: { skin: "snap", form: "snap", carry: "seam", density: "peek", loosePos: "bottom", looseDefaultMin: false, basketPin: "off", trayRows: "full", showNumbers: true, width: "narrow", defLeft: "Keep in mind", defThread: "Thread", defRight: "Texture" },
 	weaveFlags: {},
 };
@@ -165,6 +169,8 @@ export default class YarnPlugin extends Plugin {
 	});
 	/** Search timings of the last board that was closed, for the timing report. */
 	lastTimings: SearchTiming[] = [];
+	/** The small window that stays on top of other apps. Null on phones and tablets. */
+	floating: FloatWindow | null = null;
 
 	async onload(): Promise<void> {
 		this.settings = Object.assign({}, DEFAULTS, await this.loadData());
@@ -238,6 +244,7 @@ export default class YarnPlugin extends Plugin {
 				return true;
 			},
 		});
+		if (Platform.isDesktopApp) this.floating = new FloatWindow(this);
 		this.registerMarkdownCodeBlockProcessor("weave", (src, elm, ctx) => this.renderWeaveEmbed(src, elm, ctx));
 		this.addCommand({
 			id: "copy-layout-report",
@@ -315,6 +322,7 @@ export default class YarnPlugin extends Plugin {
 	}
 
 	onunload(): void {
+		this.floating?.destroy();
 		this.reclaimTopSpace(null);
 		document.body.classList.remove(CHROME_CLASS, "yarn-system-font");
 	}
@@ -1084,6 +1092,7 @@ class WeaveView extends ItemView {
 			this.weave?.openFind();
 			return false;
 		});
+		if (plugin.floating) this.addAction(FLOAT_ICON, "Float this thread on top of other apps", () => this.file && void plugin.floating?.open(this.file, true));
 	}
 
 	getViewType(): string {
@@ -1793,6 +1802,20 @@ class YarnSettingTab extends PluginSettingTab {
 			.setName("Keep the thread centred")
 			.setDesc("With lanes on one side only, the scenes move sideways into the free margin so the thread sits in the middle of the window. No lane gets narrower; with no margin to spare (a phone, or the Wide setting on a small window) nothing moves.")
 			.addToggle((t) => t.setValue(!!w.centerThread).onChange(async (v) => ((w.centerThread = v), await saveWeave())));
+
+		if (this.plugin.floating) {
+			new Setting(containerEl).setName("Floating window").setDesc("Keeps a note, or the thread of a weave, in a small window on top of other apps.").setHeading();
+			let key = s.floatKey;
+			new Setting(containerEl)
+				.setName("Shortcut to and from the floating window")
+				.setDesc("Works in every app while the window is open: once to go to it, again to go back to what you were writing in. Written like Ctrl+Shift+Y or Ctrl+Alt+Space. Leave it empty for none.")
+				.addText((t) => t.setValue(key).onChange((v) => (key = v)))
+				.addButton((b) => b.setButtonText("Use").onClick(async () => {
+					s.floatKey = key.trim();
+					await this.plugin.saveSettings();
+					if (this.plugin.floating?.bindKey()) new Notice("Shortcut saved.");
+				}));
+		}
 
 		containerEl.createEl("p", {
 			cls: "setting-item-description",
