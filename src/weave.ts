@@ -90,10 +90,10 @@ export interface WeaveHost {
 	pickTagged?(from: { id?: string; tag?: string }, have: string[]): Promise<{ id: string; tag: string; links: string[] } | null>;
 	/**
 	 * Optional: mark notes as triaged for the weave with this ID: it is decided where they go in it, or that they
-	 * don't belong. A dated property on each note that has none yet. With `on` false the mark is taken off again.
-	 * Resolves to how many could not be written, and a function that puts the marks back as they were.
+	 * don't belong. A dated property on each note that has none yet.
+	 * Resolves to how many could not be written, and a function that takes the new marks off again.
 	 */
-	stamp?(links: string[], id: string, on?: boolean): Promise<{ failed: number; undo: () => Promise<void> }>;
+	stamp?(links: string[], id: string): Promise<{ failed: number; undo: () => Promise<void> }>;
 	/** Optional: open the app's settings for weaves. */
 	openSettings?(): void;
 	/** Optional: the colour chosen for the board's + button ("" for the look's own). */
@@ -833,7 +833,7 @@ export class Weave {
 		const id = this.host.own?.id;
 		if (document.activeElement !== i || cleanId(i.value) === (id ?? "")) i.value = id ?? "";
 		i.title = id
-			? `A note you sort or snip gets the property ${triagedKey(id)}`
+			? `A note you put in a scene or snip gets the property ${triagedKey(id)}`
 			: "A short code, such as lom. The + suggests one the first time you add notes from a tag";
 	}
 
@@ -988,7 +988,7 @@ export class Weave {
 			return this.toast("Couldn't snip that note");
 		}
 		// it is decided that it doesn't belong here, so adding from its tag doesn't bring it back
-		const marked = this.mark(it.link, true);
+		const marked = this.mark(it.link);
 		this.undoWith(base, async (m) => {
 			await restore(m);
 			await (await marked)?.undo();
@@ -998,21 +998,16 @@ export class Weave {
 		if (marked && (await marked)?.failed !== 0) this.toast(`Snipped “${name}”, but couldn't write ${triagedKey(this.host.own?.id ?? "")} on it`);
 	}
 
-	/** Triaged means that it is decided where a note goes: put on a thread or in a side lane by hand, or snipped.
-	 * Adding a note to the weave doesn't mark it, and taking it back to the basket or a loose strip takes the mark off.
+	/** Triaged means that it is decided where a note goes: put in a scene by hand (on its thread, in a side lane or
+	 * loose), or snipped. Adding a note to the weave doesn't mark it. A mark stays, wherever the note is moved to later.
 	 * One write at a time, so that quick moves of one note end up in the right order. Null without a weave ID. */
-	private mark(link: string, on: boolean): Promise<{ failed: number; undo: () => Promise<void> } | null> | null {
+	private mark(link: string): Promise<{ failed: number; undo: () => Promise<void> } | null> | null {
 		const id = this.host.own?.id;
 		if (!id || !this.host.stamp) return null;
-		const done = this.marking.then(() => this.host.stamp!([link], id, on)).catch(() => null);
+		const done = this.marking.then(() => this.host.stamp!([link], id)).catch(() => null);
 		this.marking = done;
 		return done;
 	}
-	/** Whether a note is on a thread or in a side lane, not in the basket or a loose strip. */
-	private sorted(m: WeaveModel, id: string): boolean {
-		return m.scenes.some((sc) => sc.beats.some((b) => b.item.id === id || this.sideItems(m, b).some((x) => x.id === id)));
-	}
-
 	/** Remember the state before a change that also wrote to notes, and how to take those writes back. */
 	private undoWith(base: WeaveModel, restore: (model: WeaveModel) => Promise<void>): void {
 		this.undo.push(base);
@@ -2234,14 +2229,14 @@ export class Weave {
 		const did = !cancel && d.moved && JSON.stringify(this.state) !== JSON.stringify(d.base);
 		if (cancel) this.state = d.base;
 		else if (did) {
-			const link = allItems(this.state).find((x) => x.id === d.id)?.link, on = this.sorted(this.state, d.id);
-			const marked = link && (on || this.sorted(d.base, d.id)) ? this.mark(link, on) : null;
+			const link = allItems(this.state).find((x) => x.id === d.id)?.link;
+			const marked = link && !this.state.basket.some((x) => x.id === d.id) ? this.mark(link) : null;
 			if (marked) {
 				this.undoWith(d.base, async (m) => {
 					this.host.save(m);
 					await (await marked)?.undo();
 				});
-				void marked.then((r) => r?.failed === 0 || this.toast(`Moved “${this.nameOf(link!)}”, but couldn't change ${triagedKey(this.host.own?.id ?? "")} on it`));
+				void marked.then((r) => r?.failed === 0 || this.toast(`Moved “${this.nameOf(link!)}”, but couldn't write ${triagedKey(this.host.own?.id ?? "")} on it`));
 			} else {
 				this.undo.push(d.base);
 				if (this.undo.length > 50) this.undo.shift();

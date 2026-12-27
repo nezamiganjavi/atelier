@@ -1237,7 +1237,7 @@ class WeaveView extends ItemView {
 				const got = await new TaggedPicker(this.app, p, file, from, new Set(have.map(p.weaveKey(file)))).pick();
 				return got && { id: got.id, tag: got.tag, links: got.add.map(link) };
 			},
-			stamp: (links, id, on) => this.stamp(links, id, on),
+			stamp: (links, id) => this.stamp(links, id),
 			openSettings: () => {
 				const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
 				setting?.open();
@@ -1369,8 +1369,6 @@ class WeaveView extends ItemView {
 		};
 	}
 
-	/** Triaged dates taken off notes in this view, by path and property. */
-	private unmarked = new Map<string, unknown>();
 	private own: { id?: string; tag?: string } = {};
 	/** Keep the weave's ID and tag in this note's properties. */
 	private async setOwn(own: { id?: string; tag?: string }): Promise<void> {
@@ -1385,11 +1383,10 @@ class WeaveView extends ItemView {
 	}
 
 	/**
-	 * Give each note the property `<id>_triaged` with today's date, unless it has one, or with `on` false take it off.
-	 * The notes keep their modified time, as when a card is coloured. A note whose properties can't be read is left
-	 * alone and counted. A date taken off is remembered while the weave is open, for when the note is put back.
+	 * Give each note the property `<id>_triaged` with today's date, unless it has one. The notes keep their modified
+	 * time, as when a card is coloured. A note whose properties can't be read is left alone and counted.
 	 */
-	private async stamp(links: string[], id: string, on = true): Promise<{ failed: number; undo: () => Promise<void> }> {
+	private async stamp(links: string[], id: string): Promise<{ failed: number; undo: () => Promise<void> }> {
 		const now = new Date(), two = (n: number) => String(n).padStart(2, "0");
 		const today = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
 		const name = triagedKey(id), dated = new RegExp(`^${name}[ \\t]*:[ \\t]*\\S`, "imu");
@@ -1402,20 +1399,15 @@ class WeaveView extends ItemView {
 			if (!f) continue; // a link to a note not written yet
 			try {
 				// nothing to do for most notes that are moved about: don't write to them
-				if (dated.test(getFrontMatterInfo(await this.app.vault.read(f)).frontmatter) === on) continue;
+				if (dated.test(getFrontMatterInfo(await this.app.vault.read(f)).frontmatter)) continue;
 				await write(f, (fm) => {
 					const key = Object.keys(fm).find((k) => k.toLowerCase() === name.toLowerCase()) ?? name;
-					const had = key in fm, was = fm[key], old = f.path + " " + name;
-					if (!!was === on) return;
-					const to = on ? (this.unmarked.get(old) ?? today) : undefined;
-					if (on) fm[key] = to;
-					else {
-						this.unmarked.set(old, was);
-						delete fm[key];
-					}
+					const had = key in fm, was = fm[key];
+					if (was) return;
+					fm[key] = today;
 					undo.push(() =>
 						write(f, (cur) => {
-							if (cur[key] !== to) return; // changed by hand since
+							if (cur[key] !== today) return; // changed by hand since
 							if (had) cur[key] = was;
 							else delete cur[key];
 						}),

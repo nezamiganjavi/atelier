@@ -114,11 +114,10 @@ const host: WeaveHost = {
 	pickTagged: async (from) => ({ id: from.id ?? "lom", tag: from.tag ?? "Stories/lalka", links: ["Tagged one", "Tagged two", "Tagged three"].map((n) => ((BODIES[n] ??= "From the tag."), n)) }),
 	own: params.get("id") ? { id: params.get("id") as string } : {}, // ?id=lom
 	setOwn: async (own) => void (host.own = own),
-	stamp: async (links, id, on = true) => {
-		const turn = links.map((l) => l + " " + id).filter((k) => stamps.has(k) !== on);
-		const put = (k: string, v: boolean) => (v ? stamps.add(k) : stamps.delete(k));
-		turn.forEach((k) => put(k, on));
-		return { failed: 0, undo: async () => turn.forEach((k) => put(k, !on)) };
+	stamp: async (links, id) => {
+		const fresh = links.map((l) => l + " " + id).filter((k) => !stamps.has(k));
+		for (const k of fresh) stamps.add(k);
+		return { failed: 0, undo: async () => fresh.forEach((k) => stamps.delete(k)) };
 	},
 	openSettings: () => log("settings"),
 	linkNotes: async (links, m) => {

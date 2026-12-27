@@ -297,7 +297,7 @@ export class TaggedPicker extends Modal {
 		const { add, done } = this.sort();
 		this.idSays.setText(
 			this.id
-				? `A note gets the property ${triagedKey(this.id)} once you sort or snip it.` + (done ? ` ${done === 1 ? "1 note has" : `${done} notes have`} it already and ${done === 1 ? "is" : "are"} left out.` : "")
+				? `A note gets the property ${triagedKey(this.id)} once you put it in a scene or snip it.` + (done ? ` ${done === 1 ? "1 note has" : `${done} notes have`} it already and ${done === 1 ? "is" : "are"} left out.` : "")
 				: "Give this weave a short code, such as lom.",
 		);
 		this.listEl.empty();
