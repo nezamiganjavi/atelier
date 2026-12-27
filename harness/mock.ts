@@ -112,6 +112,8 @@ const host: BoardHost = {
 		this.chromeHidden = h;
 		log("chrome hidden: " + h);
 	},
+	// ?sync=synced|syncing|paused|error|disconnected; window.sync = "…" then board.updateSync() changes it live.
+	syncStatus: () => (window as any).sync ?? params.get("sync"),
 	bottomInset: () => Number(params.get("inset") ?? 0),
 };
 

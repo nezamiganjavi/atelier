@@ -93,6 +93,56 @@
 	background: var(--background-modifier-hover);
 }
 
+/* What Obsidian Sync is doing, in the colours of Obsidian's own status icon. */
+.yarn-sync-dot {
+	display: none;
+	flex: none;
+	box-sizing: border-box;
+	width: 7px;
+	height: 7px;
+	margin: 0 6px;
+	border-radius: 50%;
+	background: var(--yarn-sync);
+	pointer-events: none;
+	transition: background-color 300ms ease;
+}
+
+.yarn-sync-dot[data-status] {
+	display: block;
+	--yarn-sync: var(--color-red, #e93147);
+}
+
+.yarn-sync-dot[data-status="synced"] {
+	--yarn-sync: var(--color-green, #08b94e);
+}
+
+.yarn-sync-dot[data-status="syncing"],
+.yarn-sync-dot[data-status="paused"] {
+	--yarn-sync: var(--color-purple, #7852ee);
+}
+
+.yarn-sync-dot[data-status="syncing"] {
+	animation: yarn-sync-breathe 1.8s ease-in-out infinite;
+}
+
+/* Paused is purple in Obsidian too, so an open ring tells it apart. */
+.yarn-sync-dot[data-status="paused"] {
+	background: transparent;
+	border: 1.5px solid var(--yarn-sync);
+}
+
+@keyframes yarn-sync-breathe {
+	50% {
+		opacity: 0.4;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.yarn-sync-dot[data-status="syncing"] {
+		animation: none;
+	}
+}
+
 /* ---------- grid ---------- */
 
 .yarn-scroller {
