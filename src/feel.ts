@@ -1,4 +1,5 @@
-// Resonance's interaction layer: touch ripple, the pointer field that lifts notes, the press wave, the hover
+// The interaction layer of the global themes. Default takes only the ripple and the cards settling in;
+// the rest is Resonance's: touch ripple, the pointer field that lifts notes, the press wave, the hover
 // ring, chrome that rests when idle, and the weight of a Weave note being carried and landing.
 // Pure event delegation on a root element, so Board and Weave need no changes to use it.
 
@@ -563,12 +564,12 @@ export function attachFeel(root: HTMLElement, opts: FeelOptions): () => void {
  * goes, never covering the editor once it has arrived.
  */
 export function openFrom(from: HTMLElement, kind: "card" | "new"): void {
-	const scope = from.closest<HTMLElement>(".yarn-root.yg");
+	const scope = from.closest<HTMLElement>(".yarn-root:is(.yg, .yd)");
 	if (!scope || reduced()) return;
 	const p = scope.getBoundingClientRect(), r = from.getBoundingClientRect();
 	if (!p.width || !r.width) return;
 	const veil = document.createElement("div");
-	veil.className = "yg-scope yg-veil";
+	veil.className = scope.classList.contains("yd") ? "yd-scope yg-veil" : "yg-scope yg-veil";
 	if (scope.dataset.yp) veil.dataset.yp = scope.dataset.yp;
 	if (scope.dataset.ys) veil.dataset.ys = scope.dataset.ys;
 	veil.style.cssText = `left:${p.left}px;top:${p.top}px;width:${p.width}px;height:${p.height}px`;

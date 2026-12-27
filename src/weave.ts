@@ -40,7 +40,8 @@ export interface WeaveUi {
 export interface WeaveHost {
 	/** Name shown in the header (the note the weave lives in). */
 	title: string;
-	info(link: string): { title: string; missing: boolean };
+	/** `color` is the colour the note has on the board, if it has one from the palette. */
+	info(link: string): { title: string; missing: boolean; color?: string };
 	/** Plain-text preview of the linked note. */
 	read(link: string): Promise<string>;
 	/** Optional: the linked note's text in lowercase, for finding notes by what they say. In Obsidian this is the
@@ -129,6 +130,7 @@ export const WEAVE_SKINS: Array<{ id: string; name: string; sw: string[]; archiv
 	{ id: "snap", name: "Snap", sw: ["#ebe8e0", "#f6e3c8", "#fffdf9", "#dde7d3", "#c2623a"] },
 	{ id: "quiet", name: "Quiet", sw: ["#f5f5f6", "#ffffff", "#74747e", "#dedee2", "#7c5bed"], archived: true },
 	{ id: "resonance", name: "Resonance", sw: ["#f9f8fb", "#ffffff", "var(--yg-g1, #f4a9cf)", "var(--yg-g2, #b9a2f5)", "var(--yg-accent, #8a3fd6)"] }, // follows the chosen Resonance palette
+	{ id: "default", name: "Default", sw: ["#dfddee", "#fbe3a8", "#ffffff", "#f6d3cb", "#7763e6"] },
 ];
 
 type Target =
@@ -207,7 +209,7 @@ const NARROW = 700;
 const STRIP = 24;
 /** How wide a side lane without notes is drawn, against one that has some. In between is one that opened for a
  * carried note: wide enough to hit, without pushing the thread about. The same kind of track, so one can glide into the other. */
-const THIN = `minmax(${STRIP}px, 0fr)`, AJAR = "minmax(112px, 0fr)", LANE = "minmax(84px, 1fr)", THREAD = "minmax(118px, 1.4fr)";
+const THIN = `minmax(${STRIP}px, 0fr)`, AJAR = "minmax(112px, 0fr)", LANE = "minmax(84px, 1fr)", THREAD = "minmax(118px, var(--thread-fr, 1.4fr))";
 const SVG = "http://www.w3.org/2000/svg";
 
 /** A plain line eye (open, or struck through when the lanes are hidden), drawn in currentColor. */
@@ -298,6 +300,10 @@ function lineIcon(paths: string[]): SVGSVGElement {
 	);
 	return svg;
 }
+/** undo-2 */
+const UNDO = ["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 0 11H11"];
+/** sliders-horizontal, with round knobs */
+const SLIDERS = ["M4 7.5h9", "M18.5 7.5H20", "M4 16.5h1.5", "M11 16.5h9", "M15.75 5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5Z", "M8.25 14a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5Z"];
 /** picture-in-picture-2 */
 const FLOAT = ["M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4", "M14 13h6a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2Z"];
 /** square-pen */
@@ -564,13 +570,13 @@ export class Weave {
 		const eyebrow = el("div", "eyebrow", eyeline, "Weave");
 		this.sortedEl = el("span", "sorted", eyeline);
 		if (this.host.openSource) {
-			eyebrow.textContent = "Weave · open note";
+			eyebrow.replaceChildren(el("span", "eyebrow-kind", null, "Weave · "), "open note");
 			eyebrow.addEventListener("click", () => this.host.openSource?.());
 		}
 		el("h1", "", bt, this.host.title);
 		// beside the title, so on a phone it takes the room next to the name, not a place in the full row of tools
 		const fb0 = (this.findBtn = el("button", "btn eye find-btn", bar));
-		fb0.append(findIcon());
+		fb0.append(findIcon(), el("span", "btn-word", null, "Search"));
 		fb0.setAttribute("aria-label", "Find a note in this weave");
 		fb0.title = "Find a note";
 		fb0.addEventListener("click", () => this.openFind());
@@ -589,7 +595,9 @@ export class Weave {
 				this.render(true);
 			});
 		}
-		this.undoBtn = el("button", "btn", tools, "Undo");
+		this.undoBtn = el("button", "btn iconic", tools);
+		this.undoBtn.append(lineIcon(UNDO), el("span", "", null, "Undo"));
+		this.undoBtn.setAttribute("aria-label", "Undo");
 		this.undoBtn.addEventListener("click", () => {
 			const prev = this.undo.pop();
 			if (!prev) return;
@@ -613,7 +621,9 @@ export class Weave {
 			this.render(true);
 			if (hide) this.toast("Side lanes hidden. Their notes are kept");
 		});
-		const optsBtn = el("button", "btn", tools, "Options");
+		const optsBtn = el("button", "btn iconic", tools);
+		optsBtn.append(lineIcon(SLIDERS), el("span", "", null, "Options"));
+		optsBtn.setAttribute("aria-label", "Options");
 		optsBtn.dataset.role = "opts";
 		optsBtn.addEventListener("click", () => this.showPanel(this.panel.hasAttribute("hidden")));
 		if (this.host.float) {
@@ -1227,6 +1237,7 @@ export class Weave {
 		const c = el("div", "card");
 		c.dataset.id = it.id;
 		c.dataset.link = it.link;
+		if (info.color) c.dataset.color = info.color;
 		if (d && d.ids.has(it.id)) c.classList.add(K("is-carried"));
 		if (d && d.id === it.id) c.classList.add(K("is-slot"));
 		if (this.openSet.has(it.id)) c.classList.add(K("is-open"));
@@ -1757,13 +1768,14 @@ export class Weave {
 		if (!grid) return; // every scene folded: keep the place it had
 		const cur = parseFloat(board.style.left) || 0;
 		const s = scroller.getBoundingClientRect(), g = grid.getBoundingClientRect(), cs = getComputedStyle(scroller);
-		const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+		const gs = getComputedStyle(grid), gap = parseFloat(gs.columnGap) || 0;
+		const fr = parseFloat(gs.getPropertyValue("--thread-fr")) || 1.4; // the thread's share of the width, to 1 for a side lane
 		const inner = scroller.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
 		const room = Math.max(0, (inner - board.offsetWidth) / 2);
 		// the middle of the thread in a scene with these lanes open, from the scene's left, and how much of it is left of that
 		const at = (open: boolean[]) => {
 			const n = (from: number, to: number) => open.slice(from, to).filter(Boolean).length;
-			const l = n(0, mid), r = n(mid + 1, open.length), all = l + r + 1.4, share = (l + 0.7) / all;
+			const l = n(0, mid), r = n(mid + 1, open.length), all = l + r + fr, share = (l + fr / 2) / all;
 			const free = g.width - gap * (open.length - 1) - STRIP * (open.length - 1 - l - r);
 			return { x: free * share + STRIP * (mid - l) + gap * mid, share };
 		};
@@ -1809,7 +1821,7 @@ export class Weave {
 	 * ResizeObserver reads card sizes after layout, so nothing is measured while the board is being built. */
 	private fillStretched(rows: HTMLElement[]): void {
 		this.fill?.disconnect();
-		if ((this.root.dataset.skin !== "snap" && this.root.dataset.form !== "snap") || this.host.ui.density !== "peek" || !rows.length) return;
+		if ((!["snap", "default"].includes(this.root.dataset.skin ?? "") && this.root.dataset.form !== "snap") || this.host.ui.density !== "peek" || !rows.length) return;
 		this.fill ??= new ResizeObserver((entries) => {
 			let lh = 0;
 			for (const e of entries) {

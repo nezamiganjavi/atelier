@@ -64,8 +64,20 @@ export interface BoardHost {
 	bottomInset?(): number;
 	/** Optional: what Obsidian Sync is doing, shown as a dot in the search bar; null shows nothing. */
 	syncStatus?(): SyncStatus | null;
+	/** Optional: how the look in use lays the board out, where it differs from the usual. */
+	look?: BoardLook | null;
 	/** Optional: a search index that outlives this board (the plugin's); otherwise the board keeps its own. */
 	index?: SearchIndex;
+}
+
+/** What a look changes in the board's layout. Colours and type are left to its styles. */
+export interface BoardLook {
+	/** On a wide view: the narrowest and widest a card gets, and the space between cards (px). */
+	card: number;
+	maxCard: number;
+	gap: number;
+	/** Every tag with its number of notes, in a row beside the search bar (under it on a phone). */
+	tagRow: boolean;
 }
 
 /** How long one search took, for the timing report. */
@@ -138,6 +150,8 @@ export class Board {
 	private sheet: HTMLElement | null = null;
 	private fab!: HTMLElement;
 	private suggest!: HTMLElement;
+	private tagRow!: HTMLElement;
+	private tagRowKey = "";
 	/** Pending end of the label list's exit motion (Resonance only). */
 	private suggestLeave = 0;
 
@@ -241,6 +255,7 @@ export class Board {
 		const keepScroll = this.scroller.scrollTop;
 		const a = this.anchor();
 		this.all = this.host.listNotes();
+		this.renderTagRow();
 		const rebuilt = await this.applyFilter(BATCH, a);
 		if (rebuilt && !a) this.scroller.scrollTop = keepScroll;
 	}
@@ -253,6 +268,7 @@ export class Board {
 		this.columnsEl.querySelectorAll<HTMLElement>(".yarn-card").forEach((c) => {
 			if (c.dataset.id === id) this.renderTags(c, id);
 		});
+		this.renderTagRow();
 		this.sheetRepaint?.();
 	}
 
@@ -349,6 +365,8 @@ export class Board {
 		});
 		this.suggest = el("div", "yarn-suggest", header);
 		this.suggest.style.display = "none";
+		this.tagRow = el("div", "yarn-tagrow", header);
+		this.tagRow.hidden = true;
 		this.clearBtn = el("button", "yarn-icon-btn yarn-search-clear", bar);
 		this.clearBtn.setAttribute("aria-label", "Clear search");
 		this.host.icon(this.clearBtn, "x");
@@ -415,6 +433,7 @@ export class Board {
 				this.relayout(true);
 			}
 			this.updateInsets();
+			this.tagRow.firstElementChild?.dispatchEvent(new Event("scroll")); // its ends fade by what it cuts off
 		});
 		this.resizeObs.observe(this.scroller);
 	}
@@ -586,10 +605,25 @@ export class Board {
 		this.chromeBtn.setAttribute("aria-label", hidden ? "Show Obsidian toolbars" : "Hide Obsidian toolbars");
 	}
 
+	private get wide(): boolean {
+		return this.scroller.clientWidth - 2 * 12 >= WIDE;
+	}
+
+	private get gap(): number {
+		return (this.wide && this.host.look?.gap) || GAP;
+	}
+
 	private wantedColumns(): number {
 		const w = this.scroller.clientWidth - 2 * 12;
-		const card = w >= WIDE ? WIDE_CARD : MIN_CARD;
-		return Math.max(2, Math.floor((w + GAP) / (card + GAP)));
+		const card = this.wide ? (this.host.look?.card ?? WIDE_CARD) : MIN_CARD;
+		return Math.max(2, Math.floor((w + this.gap) / (card + this.gap)));
+	}
+
+	/** The look was changed: lay everything out again with its sizes. */
+	relook(): void {
+		this.tagRowKey = "";
+		this.renderTagRow();
+		if (this.shown.length && !this.hidden()) this.relayout(true);
 	}
 
 	private relayout(force: boolean): void {
@@ -617,9 +651,14 @@ export class Board {
 		this.start = this.rendered = this.pinnedCount;
 		this.colCount = this.wantedColumns();
 		this.columnsEl.replaceChildren();
-		const wide = this.scroller.clientWidth - 24 >= WIDE;
+		const { wide, gap } = this;
 		this.root.classList.toggle("is-wide", wide);
-		this.columnsEl.style.maxWidth = wide ? this.colCount * WIDE_CARD + (this.colCount - 1) * GAP + "px" : "";
+		const max = wide ? this.colCount * (this.host.look?.maxCard ?? WIDE_CARD) + (this.colCount - 1) * gap + "px" : "";
+		this.columnsEl.style.maxWidth = max;
+		if (max) this.root.style.setProperty("--yarn-board-w", max);
+		else this.root.style.removeProperty("--yarn-board-w");
+		if (gap !== GAP) this.root.style.setProperty("--yarn-gap", gap + "px");
+		else this.root.style.removeProperty("--yarn-gap");
 		const section = (label: string | null, others: boolean) => {
 			const sec = el("div", "yarn-section", this.columnsEl);
 			if (label) el("div", "yarn-section-label", sec, label);
@@ -702,6 +741,7 @@ export class Board {
 	/** Returns true if the board was rebuilt. With an anchor, it re-centres on that note. */
 	private async applyFilter(renderCount: number, anchor: { id: string; offset: number } | null = null): Promise<boolean> {
 		const run = ++this.filterRun;
+		this.markTagRow();
 		const q = this.query.trim().toLowerCase();
 		if (!q) return this.show(this.all, q, run, renderCount, anchor);
 		const t0 = performance.now();
@@ -887,7 +927,7 @@ export class Board {
 				const sp = this.spacers[c];
 				sp.parentElement!.insertBefore(built[k], sp.nextSibling);
 				built[k].dataset.h = String(heights[k]);
-				v[c] += heights[k] + GAP;
+				v[c] += heights[k] + this.gap;
 			}
 			const shift = Math.max(...v);
 			this.spacers.forEach((sp, i) => (sp.style.height = shift - v[i] + "px"));
@@ -1124,6 +1164,9 @@ export class Board {
 			el("div", "yarn-card-empty", body, "Empty note");
 		}
 
+		// A line or two without a title is the whole note: looks may set it large.
+		if (hideTitle && !p.image && !p.truncated && p.lines.length > 0 && p.lines.length <= 2 && p.lines.every((l) => l.kind === "text") && p.lines.reduce((n, l) => n + l.text.length, 0) <= 90) card.classList.add("is-short");
+
 		this.renderTags(card, note.id);
 		this.styleCard(card, note.id);
 		this.bindCard(card, note.id);
@@ -1134,6 +1177,8 @@ export class Board {
 	private renderTags(card: HTMLElement, id: string): void {
 		card.querySelector(".yarn-card-tags")?.remove();
 		const tags = this.host.getTags?.(id) ?? [];
+		// one short tag has room beside the title, for looks that put it there
+		card.classList.toggle("has-one-tag", tags.length === 1 && (this.host.tagLabel?.(tags[0]) ?? tags[0]).length <= 14 && !!card.querySelector(".yarn-card-title"));
 		if (!tags.length) return;
 		const body = card.querySelector<HTMLElement>(".yarn-card-body") ?? card;
 		const row = el("div", "yarn-card-tags", body);
@@ -1150,18 +1195,75 @@ export class Board {
 		}
 	}
 
-	/** Under an empty, focused search bar: "Unlabelled" plus every tag, Keep-style. */
-	private showSuggestions(): void {
-		if (!this.host.getTags || this.input.value) return;
+	/** Every tag in use, with how many notes have it. */
+	private tagCounts(): Array<{ name: string; n: number }> {
 		const counts = new Map<string, { name: string; n: number }>();
 		for (const note of this.all) {
-			for (const t of this.host.getTags(note.id)) {
+			for (const t of this.host.getTags?.(note.id) ?? []) {
 				const k = t.toLowerCase();
 				const e = counts.get(k) ?? { name: t, n: 0 };
 				e.n++;
 				counts.set(k, e);
 			}
 		}
+		return [...counts.values()];
+	}
+
+	/** The row of tags beside the search bar, most used first. Only some looks have it. */
+	private renderTagRow(): void {
+		const row = this.tagRow;
+		const tags = this.host.look?.tagRow ? this.tagCounts().sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)) : [];
+		row.hidden = !tags.length;
+		const items = tags.length ? [{ label: "All", query: "", n: this.all.length }, ...tags.map((t) => ({ label: this.host.tagLabel?.(t.name) ?? t.name, query: "#" + t.name, n: t.n }))] : [];
+		const key = JSON.stringify(items);
+		if (key !== this.tagRowKey) {
+			this.tagRowKey = key;
+			const list = el("div", "yarn-tagrow-list");
+			const at = row.firstElementChild?.scrollLeft ?? 0;
+			for (const it of items) {
+				const b = el("button", "yarn-tagrow-item", list, it.label);
+				b.dataset.query = it.query;
+				if (it.query) b.title = it.query;
+				el("span", "yarn-tagrow-n", b, String(it.n));
+				// the tag that is on goes off again, back to every note
+				b.addEventListener("click", () => this.search(b.getAttribute("aria-pressed") === "true" ? "" : it.query));
+			}
+			const more = el("button", "yarn-tagrow-more");
+			more.setAttribute("aria-label", "More tags");
+			this.host.icon(more, "chevron-right");
+			const edge = () => {
+				row.classList.toggle("has-before", list.scrollLeft > 2);
+				row.classList.toggle("has-after", list.scrollLeft + list.clientWidth < list.scrollWidth - 2);
+			};
+			more.addEventListener("click", () => list.scrollBy({ left: list.clientWidth * 0.7, behavior: "smooth" }));
+			list.addEventListener("scroll", edge, { passive: true });
+			// a mouse wheel turns the row, which has no scrollbar
+			list.addEventListener("wheel", (e) => {
+				if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || list.scrollWidth <= list.clientWidth) return;
+				e.preventDefault();
+				list.scrollLeft += e.deltaY;
+			});
+			row.replaceChildren(list, more);
+			list.scrollLeft = at;
+			requestAnimationFrame(edge);
+		}
+		this.markTagRow();
+	}
+
+	/** Mark the tag being searched for. */
+	private markTagRow(): void {
+		if (this.tagRow.hidden) return;
+		const q = this.query.trim().toLowerCase();
+		this.tagRow.querySelectorAll<HTMLElement>(".yarn-tagrow-item").forEach((b) => {
+			const on = (b.dataset.query ?? "").toLowerCase() === q;
+			if (on && b.getAttribute("aria-pressed") === "false") b.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+			b.setAttribute("aria-pressed", String(on));
+		});
+	}
+
+	/** Under an empty, focused search bar: "Unlabelled" plus every tag, Keep-style. */
+	private showSuggestions(): void {
+		if (!this.host.getTags || this.input.value) return;
 		this.suggest.replaceChildren();
 		el("div", "yarn-suggest-label", this.suggest, "Labels");
 		const row = el("div", "yarn-suggest-chips", this.suggest);
@@ -1185,7 +1287,7 @@ export class Board {
 		};
 		const untagged = this.all.filter((n) => this.host.getTags!(n.id).length === 0).length;
 		chip("Unlabelled", "#unlabelled", "tag", untagged);
-		[...counts.values()]
+		this.tagCounts()
 			.sort((a, b) => a.name.localeCompare(b.name))
 			.forEach((t) => chip(this.host.tagLabel?.(t.name) ?? t.name, "#" + t.name, "tag", t.n));
 		window.clearTimeout(this.suggestLeave);
@@ -1214,6 +1316,7 @@ export class Board {
 	/** Re-draw every card's tag chips (e.g. after label names change). */
 	retag(): void {
 		this.root.classList.toggle("yarn-chips-fade", this.host.chipOverflow !== "ellipsis");
+		this.renderTagRow();
 		this.columnsEl.querySelectorAll<HTMLElement>(".yarn-card").forEach((c) => this.renderTags(c, c.dataset.id!));
 	}
 
@@ -1383,6 +1486,7 @@ export class Board {
 			sw.setAttribute("aria-label", w.label);
 			const css = w.css(dark);
 			sw.style.backgroundColor = base ?? "";
+			if (base) sw.dataset.base = current().color;
 			sw.style.backgroundImage = css.image;
 			sw.style.backgroundSize = css.repeat === "repeat" ? css.size : "cover";
 			sw.style.backgroundPosition = css.repeat === "repeat" ? css.position : "bottom center";
