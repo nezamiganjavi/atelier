@@ -169,11 +169,13 @@ export default class YarnPlugin extends Plugin {
 		this.registerView(VIEW_TYPE, (leaf) => new YarnView(leaf, this));
 		addIcon(ICON, ICON_SVG);
 		this.addRibbonIcon(ICON, "Open Yarn", () => void this.activate(true));
-		this.addCommand({ id: "open", name: "Open board", callback: () => void this.activate(true) });
-		this.addCommand({ id: "new-note", name: "New note", callback: () => void this.createNote() });
+		// Every command has an icon: Obsidian's phone bar shows a question mark for one without.
+		this.addCommand({ id: "open", icon: ICON, name: "Open board", callback: () => void this.activate(true) });
+		this.addCommand({ id: "new-note", icon: "square-pen", name: "New note", callback: () => void this.createNote() });
 		this.addCommand({
 			id: "search",
 			name: "Search notes",
+			icon: "search",
 			callback: async () => {
 				const view = await this.activate(true);
 				view?.board?.focusSearch();
@@ -205,6 +207,7 @@ export default class YarnPlugin extends Plugin {
 		this.addCommand({
 			id: "weave-note",
 			name: "Weave this note",
+			icon: WEAVE_ICON,
 			checkCallback: (checking) => {
 				const f = this.app.workspace.getActiveFile();
 				if (!f || f.extension !== "md") return false;
@@ -220,6 +223,7 @@ export default class YarnPlugin extends Plugin {
 		this.addCommand({
 			id: "weave-find",
 			name: "Find a note in this weave",
+			icon: "text-search",
 			checkCallback: (checking) => {
 				const v = this.app.workspace.getActiveViewOfType(WeaveView);
 				if (!v?.weave) return false;
@@ -231,6 +235,7 @@ export default class YarnPlugin extends Plugin {
 		this.addCommand({
 			id: "copy-layout-report",
 			name: "Copy layout report (for troubleshooting)",
+			icon: "clipboard-list",
 			callback: async () => {
 				await navigator.clipboard.writeText(this.layoutReport());
 				new Notice("Yarn layout report copied");
@@ -239,6 +244,7 @@ export default class YarnPlugin extends Plugin {
 		this.addCommand({
 			id: "copy-search-timing-report",
 			name: "Copy search timing report (for troubleshooting)",
+			icon: "timer",
 			callback: async () => {
 				const notice = new Notice("Yarn: measuring search…", 0);
 				let report: string;
@@ -473,6 +479,18 @@ export default class YarnPlugin extends Plugin {
 
 	/** Height of Obsidian's floating mobile bottom bar, if it is showing. */
 	bottomInset(): number {
+		// Obsidian 1.16's native bar is drawn over the page, outside it: it can't be hidden or
+		// measured from here, so take its size from the variables Obsidian lays pages out with.
+		// (Callers add env(safe-area-inset-bottom) themselves.)
+		const body = document.body.classList;
+		if (body.contains("is-phone") && body.contains("has-native-chrome") && !body.contains("has-native-bar")) {
+			const probe = document.body.createDiv();
+			probe.style.cssText =
+				"position:fixed;visibility:hidden;pointer-events:none;height:calc(var(--navbar-height, 64px) + var(--navbar-bottom-offset, 16px) - env(safe-area-inset-bottom, 0px));";
+			const covered = probe.getBoundingClientRect().height;
+			probe.remove();
+			return covered;
+		}
 		const nav = document.querySelector<HTMLElement>(".mobile-navbar");
 		if (!nav || document.body.classList.contains(CHROME_CLASS) || getComputedStyle(nav).display === "none") return 0;
 		const r = nav.getBoundingClientRect();
