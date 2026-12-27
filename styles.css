@@ -2566,7 +2566,6 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 .yw-root .yw-card.yw-is-hidden, .yw-root .yw-row.yw-is-hidden .yw-card { outline: 1.5px dashed color-mix(in srgb, var(--muted) 60%, transparent); outline-offset: -4px; }
 .yw-root .yw-card .yw-unhide { display: inline-block; margin-top: 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--sunk); color: var(--fg); font-size: 11.5px; font-weight: 500; padding: 3px 10px; cursor: pointer; }
 .yw-root .yw-card .yw-open + .yw-unhide { margin-left: 6px; }
-.yw-root .yw-hidden-opt:not([hidden]) { display: contents; }
 
 /* Scrollbars in the weave's own colours, on a desktop: a slim rounded thumb with no arrows or track. A phone keeps its own. */
 .yw-root { --yw-scroll: color-mix(in srgb, var(--muted) 34%, transparent); --yw-scroll-on: color-mix(in srgb, var(--muted) 62%, transparent); }
@@ -2715,6 +2714,7 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 .yw-root .yw-wrap { --line-b: max(12px, calc(var(--foot) + 5px)); }
 .yw-root .yw-scroller { grid-area: 1 / 1; }
 .yw-root .yw-panel { grid-area: 1 / 3 / 3 / 4; }
+@container yw (max-width: 820px) { .yw-root .yw-panel { grid-area: auto; } } /* there it lies over the whole view, not in a column */
 .yw-root .yw-shelf.yw-right { grid-area: 1 / 2; display: flex; min-height: 0; width: clamp(220px, 24cqw, 320px); padding: 12px 12px 4px 0; background: transparent; box-sizing: border-box; }
 .yw-root:not([data-line="all"]) .yw-shelf.yw-right { padding-bottom: calc(90px + var(--foot)); } /* clear of the + */
 .yw-root .yw-shelf.yw-right .yw-basket { flex: 1; min-width: 0; min-height: 0; padding: 10px; gap: 6px; border-radius: var(--radius-zone); background: var(--sunk); }
@@ -2805,3 +2805,33 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 .yw-root.yw-root[data-skin="resonance"] .yw-shelf.yw-right .yw-basket .yw-tray { padding: 10px 10px 26px; margin: -6px -8px 0; gap: 10px; }
 .yw-root.yw-root[data-skin="resonance"] .yw-shelf.yw-right .yw-basket.yw-is-min { padding: 6px 0; }
 @media (prefers-reduced-motion: reduce) { .yw-root .yw-lanes, .yw-root .yw-row { transition: none; } }
+
+/* Options: one line for each setting, its name on the left and the control on the right. */
+.yw-root .yw-opts { gap: 0; }
+.yw-root .yw-opts h3 { margin: 14px 0 8px; }
+.yw-root .yw-opts h3 ~ h3 { margin-top: 20px; }
+.yw-root .yw-lane-list { display: flex; flex-direction: column; gap: 6px; }
+.yw-root .yw-opts .yw-opt-row { margin: 8px 0; gap: 6px; }
+.yw-root .yw-opt { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 13px; }
+.yw-root .yw-opt[hidden] { display: none; }
+.yw-root .yw-opt-row + .yw-opt, .yw-root .yw-opt + .yw-opt { border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.yw-root .yw-opt > :first-child { flex: 1; min-width: 0; }
+.yw-root .yw-opt > .yw-seg { flex: none; }
+.yw-root .yw-opt > .yw-seg button { padding: 4px 10px; font-size: 12.5px; }
+.yw-root .yw-opt > .yw-field { flex: none; width: 120px; }
+.yw-root .yw-opts .yw-skins { margin-bottom: 6px; }
+.yw-root label.yw-opt { cursor: pointer; }
+.yw-root input[type="checkbox"].yw-switch {
+	appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 34px; height: 20px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 999px;
+	background: color-mix(in srgb, var(--fg) 20%, transparent); box-shadow: none; cursor: pointer; transition: background 160ms ease;
+}
+.yw-root input[type="checkbox"].yw-switch::after {
+	content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; opacity: 1; -webkit-mask: none; mask: none; transform: none; transition: translate 180ms cubic-bezier(.2, .9, .25, 1);
+}
+.yw-root input[type="checkbox"].yw-switch:checked, .yw-root input[type="checkbox"].yw-switch:checked:hover { background: var(--accent); }
+.yw-root input[type="checkbox"].yw-switch:checked::after { translate: 14px 0; }
+.yw-root input[type="checkbox"].yw-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.yw-root button.yw-opt-more { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 8px; padding: 8px 0; border: 0; background: transparent; font-size: 12.5px; color: var(--muted); text-align: left; cursor: pointer; }
+.yw-root .yw-opt-more b { margin-left: auto; font-weight: 500; color: var(--fg); }
+@media (hover: hover) { .yw-root .yw-opt-more:hover b { color: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .yw-root input[type="checkbox"].yw-switch, .yw-root input[type="checkbox"].yw-switch::after { transition: none; } }

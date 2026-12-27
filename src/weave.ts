@@ -76,23 +76,26 @@ export interface WeaveHost {
 	 */
 	linkNotes?(links: string[], model: WeaveModel): Promise<((model: WeaveModel) => Promise<void>) | null>;
 	/**
-	 * Optional: the weave's ID, a short code (notes it has taken in get the property `<id>_triaged`), and the tag
+	 * Optional: the weave's ID, a short code (notes sorted into it get the property `<id>_triaged`), and the tag
 	 * notes were last added from. Kept in the properties of the weave's note, out of the weave block, which
 	 * versions of Yarn up to 1.2.1 rewrite without lines they don't know.
 	 */
 	own?: { id?: string; tag?: string };
 	setOwn?(own: { id?: string; tag?: string }): Promise<void>;
 	/**
-	 * Optional: let the user pick, from the notes with a tag, those this weave has not taken in before (see `stamp`).
-	 * `have` are the links in the weave. Resolves to the tag and weave ID settled on, the links to add, and the
-	 * notes with that tag that are in the weave already but not stamped; or to null if nothing was picked.
+	 * Optional: let the user pick, from the notes with a tag, those that are not in this weave and that it has not
+	 * dealt with before (see `stamp`). `have` are the links in the weave. Resolves to the tag and weave ID settled
+	 * on and the links to add, or to null if nothing was picked.
 	 */
-	pickTagged?(from: { id?: string; tag?: string }, have: string[]): Promise<{ id: string; tag: string; links: string[]; here: string[] } | null>;
+	pickTagged?(from: { id?: string; tag?: string }, have: string[]): Promise<{ id: string; tag: string; links: string[] } | null>;
 	/**
-	 * Optional: mark notes as taken in by the weave with this ID, as a dated property on each note that has none yet.
-	 * Resolves to how many could not be marked, and a function that takes the new marks off again.
+	 * Optional: mark notes as triaged for the weave with this ID: it is decided where they go in it, or that they
+	 * don't belong. A dated property on each note that has none yet. With `on` false the mark is taken off again.
+	 * Resolves to how many could not be written, and a function that puts the marks back as they were.
 	 */
-	stamp?(links: string[], id: string): Promise<{ failed: number; undo: () => Promise<void> }>;
+	stamp?(links: string[], id: string, on?: boolean): Promise<{ failed: number; undo: () => Promise<void> }>;
+	/** Optional: open the app's settings for weaves. */
+	openSettings?(): void;
 	/** Optional: the colour chosen for the board's + button ("" for the look's own). */
 	fabColor?: string;
 	ui: WeaveUi;
@@ -403,6 +406,7 @@ export class Weave {
 	/** While a note is carried: the scene in the timeline it is over and since when, and the empty lane that has opened for it. */
 	private dwell: { si: number; since: number; done: boolean } | null = null;
 	private wide: { si: number; lane: string } | null = null;
+	private marking: Promise<unknown> = Promise.resolve();
 	private midCol = 0;
 	/** For each column as drawn: is it the thread, or a lane that holds a note somewhere in the weave. */
 	private filled: boolean[] = [];
@@ -710,7 +714,61 @@ export class Weave {
 		el("button", "btn small", head, "Close").addEventListener("click", () => this.showPanel(false));
 		const o = el("div", "opts", p);
 
-		el("h3", "", o, "Look");
+		const row = (label: string, tag: "div" | "label" = "div") => {
+			const r = el(tag, "opt", o);
+			el("span", "", r, label);
+			return r;
+		};
+		const pick = <T extends string>(r: HTMLElement, key: string, all: readonly (readonly [T, string])[], set: (v: T) => void) => {
+			const seg = el("div", "seg", r);
+			for (const [v, name] of all) {
+				const b = el("button", "", seg, name);
+				b.dataset[key] = v;
+				b.addEventListener("click", () => {
+					set(v);
+					this.host.saveUi();
+					this.restyle();
+				});
+			}
+		};
+		const toggle = (label: string, role: string, set: (on: boolean) => void) => {
+			const c = el("input", "switch", row(label, "label"));
+			c.type = "checkbox";
+			c.dataset.role = role;
+			c.addEventListener("change", () => {
+				set(c.checked);
+				this.host.saveUi();
+				this.restyle();
+			});
+		};
+
+		el("h3", "", o, "This weave");
+		this.laneList = el("div", "lane-list", o);
+		const add = el("div", "opt-row", o);
+		el("button", "btn small", add, "+ Left lane").addEventListener("click", () => this.commit(() => this.state.lanes.unshift(newLane("New lane", "L"))));
+		el("button", "btn small", add, "+ Right lane").addEventListener("click", () => this.commit(() => this.state.lanes.push(newLane("New lane", "R"))));
+		if (this.host.stamp) {
+			const r = row("Weave ID");
+			const i = el("input", "field", r);
+			i.type = "text";
+			i.placeholder = "Not set";
+			i.dataset.role = "weave-id";
+			i.setAttribute("aria-label", "Weave ID");
+			i.autocapitalize = "off";
+			i.spellcheck = false;
+			i.addEventListener("change", () => {
+				const id = cleanId(i.value) || undefined;
+				if (id === this.host.own?.id) return this.syncId();
+				void this.setOwn({ ...this.host.own, id }).then(() => this.syncId());
+			});
+		}
+		const hs = (this.hiddenOpt = row(""));
+		hs.hidden = true;
+		hs.title = "A hidden note keeps its place and its link in the note. Hide a note from its right-click menu";
+		this.hiddenBtn = el("button", "btn small", hs);
+		this.hiddenBtn.addEventListener("click", () => this.toggleShowHidden());
+
+		el("h3", "", o, "All weaves");
 		const skins = el("div", "skins", o);
 		for (const s of WEAVE_SKINS.filter((k) => !k.archived)) {
 			const b = el("button", "skin", skins);
@@ -724,150 +782,18 @@ export class Weave {
 				this.restyle();
 			});
 		}
-
-		const numLab = el("label", "", el("div", "opt-row", o));
-		const numChk = el("input", "", numLab);
-		numChk.type = "checkbox";
-		numChk.dataset.role = "nums";
-		numLab.append(" Number the notes on the thread");
-		numChk.addEventListener("change", () => {
-			ui.showNumbers = numChk.checked;
-			this.host.saveUi();
-			this.restyle();
-		});
-		const cenLab = el("label", "", el("div", "opt-row", o));
-		const cenChk = el("input", "", cenLab);
-		cenChk.type = "checkbox";
-		cenChk.dataset.role = "center";
-		cenLab.append(" Keep the thread centred");
-		cenChk.addEventListener("change", () => {
-			ui.centerThread = cenChk.checked;
-			this.host.saveUi();
-			this.restyle();
-		});
-
-		const tlLab = el("label", "", el("div", "opt-row", o));
-		const tlChk = el("input", "", tlLab);
-		tlChk.type = "checkbox";
-		tlChk.dataset.role = "timeline";
-		tlLab.append(" Show the scene timeline");
-		tlChk.addEventListener("change", () => {
-			ui.timeline = tlChk.checked;
-			this.host.saveUi();
-			this.restyle();
-		});
-
-		el("h3", "", o, "Width");
-		const wid = el("div", "seg", el("div", "opt-row", o));
-		for (const v of ["narrow", "medium", "wide"] as const) {
-			const b = el("button", "", wid, v[0].toUpperCase() + v.slice(1));
-			b.dataset.width = v;
-			b.addEventListener("click", () => {
-				ui.width = v;
-				this.host.saveUi();
-				this.restyle();
-			});
+		pick(row("Width"), "width", [["narrow", "Narrow"], ["medium", "Medium"], ["wide", "Wide"]], (v) => (ui.width = v));
+		pick(row("Basket"), "basketPin", [["off", "Page"], ["top", "Top"], ["bottom", "Bottom"], ["right", "Right"]], (v) => (ui.basketPin = v));
+		toggle("Keep the thread centred", "center", (on) => (ui.centerThread = on));
+		toggle("Scene timeline", "timeline", (on) => (ui.timeline = on));
+		toggle("Number the notes", "nums", (on) => (ui.showNumbers = on));
+		if (this.host.openSettings) {
+			// what is set once and left alone lives in the app's settings only
+			const more = el("button", "opt-more", o);
+			el("span", "", more, "Loose strips, new weaves");
+			el("b", "", more, "More settings ›");
+			more.addEventListener("click", () => this.host.openSettings?.());
 		}
-		el("p", "", o, "How wide the scenes may grow on a wide window. On a phone the weave always fills the screen.");
-
-		const hs = (this.hiddenOpt = el("div", "hidden-opt", o));
-		hs.hidden = true;
-		el("h3", "", hs, "Hidden notes");
-		this.hiddenBtn = el("button", "btn small", el("div", "opt-row", hs));
-		this.hiddenBtn.addEventListener("click", () => this.toggleShowHidden());
-		el("p", "", hs, "A hidden note keeps its place and its link in the note; it just isn't drawn. Hide a note from its right-click menu. While hidden notes are shown, each has an Unhide button.");
-
-		el("h3", "", o, "Lanes in this weave");
-		this.laneList = el("div", "lane-list", o);
-		const add = el("div", "opt-row", o);
-		el("button", "btn small", add, "+ Lane on the left").addEventListener("click", () => this.commit(() => this.state.lanes.unshift(newLane("New lane", "L"))));
-		el("button", "btn small", add, "+ Lane on the right").addEventListener("click", () => this.commit(() => this.state.lanes.push(newLane("New lane", "R"))));
-		el("p", "", o, "Removing a lane moves its notes to each scene's loose strip. You can also rename a lane by tapping its name above a scene.");
-
-		if (this.host.stamp) {
-			el("h3", "", o, "Weave ID");
-			const i = el("input", "field", el("div", "opt-row", o));
-			i.type = "text";
-			i.placeholder = "Not set";
-			i.dataset.role = "weave-id";
-			i.setAttribute("aria-label", "Weave ID");
-			i.autocapitalize = "off";
-			i.spellcheck = false;
-			const says = el("p", "", o);
-			says.dataset.role = "weave-id-says";
-			i.addEventListener("change", () => {
-				const id = cleanId(i.value) || undefined;
-				if (id === this.host.own?.id) return this.syncId();
-				void this.setOwn({ ...this.host.own, id }).then(() => this.syncId());
-			});
-		}
-
-		el("h3", "", o, "Basket");
-		const pin = el("div", "seg", el("div", "opt-row", o));
-		for (const v of ["off", "top", "bottom", "right"] as const) {
-			const b = el("button", "", pin, v === "off" ? "In the page" : v[0].toUpperCase() + v.slice(1));
-			b.dataset.basketPin = v;
-			b.addEventListener("click", () => {
-				ui.basketPin = v;
-				this.host.saveUi();
-				this.syncControls();
-				this.render(false);
-			});
-		}
-		el("p", "", o, "At the top, at the bottom or on the right it stays in view while the scenes scroll. Tap its name to close or open it; each weave remembers that. A phone has no room on the right: there, a Basket button beside the weave's name opens it.");
-
-		el("h3", "", o, "Open basket and loose strips show");
-		const rows = el("div", "seg", el("div", "opt-row", o));
-		for (const v of ["full", "one"] as const) {
-			const b = el("button", "", rows, v === "full" ? "All their notes" : "One row");
-			b.dataset.trayRows = v;
-			b.addEventListener("click", () => {
-				ui.trayRows = v;
-				this.host.saveUi();
-				this.restyle();
-			});
-		}
-		el("p", "", o, "One row keeps them short: swipe or scroll it sideways to see the rest.");
-
-		el("h3", "", o, "Loose strip");
-		const pos = el("div", "seg", el("div", "opt-row", o));
-		for (const v of ["top", "bottom"] as const) {
-			const b = el("button", "", pos, v === "top" ? "Above the thread" : "Below the thread");
-			b.dataset.loosePos = v;
-			b.addEventListener("click", () => {
-				ui.loosePos = v;
-				this.host.saveUi();
-				this.syncControls();
-				this.render(true);
-			});
-		}
-		const lab = el("label", "", el("div", "opt-row", o));
-		const chk = el("input", "", lab);
-		chk.type = "checkbox";
-		chk.dataset.role = "loose-min";
-		lab.append(" Start minimized");
-		chk.addEventListener("change", () => {
-			ui.looseDefaultMin = chk.checked;
-			for (const k of Object.keys(this.host.flags)) if (k.startsWith("min:")) delete this.host.flags[k];
-			this.host.saveUi();
-			this.render(false);
-		});
-		el("p", "", o, "Each scene remembers whether you opened or minimized its strip.");
-
-		el("h3", "", o, "Defaults for new weaves");
-		const field = (label: string, key: "defLeft" | "defThread" | "defRight") => {
-			const l = el("label", "stack", o, label);
-			const i = el("input", "field", l);
-			i.type = "text";
-			i.value = ui[key];
-			i.addEventListener("change", () => {
-				ui[key] = i.value;
-				this.host.saveUi();
-			});
-		};
-		field("Lanes left of the thread, comma separated", "defLeft");
-		field("Name of the middle lane", "defThread");
-		field("Lanes right of the thread, comma separated", "defRight");
 		this.renderLanes();
 	}
 
@@ -881,12 +807,8 @@ export class Weave {
 		const press = (sel: string, on: (e: HTMLElement) => boolean) => this.root.querySelectorAll<HTMLElement>(sel).forEach((b) => b.setAttribute("aria-pressed", String(on(b))));
 		press("[data-density]", (b) => b.dataset.density === ui.density);
 		press("[data-skin]:not(." + K("root") + ")", (b) => b.dataset.skin === liveSkin(ui.skin));
-		press("[data-loose-pos]", (b) => b.dataset.loosePos === ui.loosePos);
 		press("[data-basket-pin]", (b) => b.dataset.basketPin === (ui.basketPin || "off"));
 		press("[data-width]:not(." + K("root") + ")", (b) => b.dataset.width === (ui.width || "narrow"));
-		press("[data-tray-rows]", (b) => b.dataset.trayRows === (ui.trayRows || "full"));
-		const chk = this.root.querySelector<HTMLInputElement>('[data-role="loose-min"]');
-		if (chk) chk.checked = ui.looseDefaultMin;
 		const nums = this.root.querySelector<HTMLInputElement>('[data-role="nums"]');
 		if (nums) nums.checked = ui.showNumbers !== false;
 		const cen = this.root.querySelector<HTMLInputElement>('[data-role="center"]');
@@ -906,13 +828,13 @@ export class Weave {
 	}
 	/** Show the weave's ID in Options (it may have been set while adding from a tag, or in the note). */
 	syncId(): void {
-		const i = this.root.querySelector<HTMLInputElement>('[data-role="weave-id"]'), says = this.root.querySelector('[data-role="weave-id-says"]');
-		if (!i || !says) return;
+		const i = this.root.querySelector<HTMLInputElement>('[data-role="weave-id"]');
+		if (!i) return;
 		const id = this.host.own?.id;
 		if (document.activeElement !== i || cleanId(i.value) === (id ?? "")) i.value = id ?? "";
-		says.textContent = id
-			? `Notes added from a tag, and notes you snip, get the property ${triagedKey(id)} and are not offered again. With a new ID, all of them are offered again.`
-			: "A short code, such as lom. The + suggests one the first time you add notes from a tag.";
+		i.title = id
+			? `A note you sort or snip gets the property ${triagedKey(id)}`
+			: "A short code, such as lom. The + suggests one the first time you add notes from a tag";
 	}
 
 	private renderLanes(): void {
@@ -929,6 +851,7 @@ export class Weave {
 			i.addEventListener("change", () => this.commit(() => this.renameLane(id, i.value)));
 			const x = el("button", "icon-btn", r, "×");
 			x.setAttribute("aria-label", "Remove lane " + name);
+			x.title = "Remove this lane. Its notes move to each scene's loose strip";
 			x.disabled = id === "thread";
 			x.addEventListener("click", () =>
 				this.commit(() => {
@@ -1042,7 +965,8 @@ export class Weave {
 		const n = this.hiddenCount();
 		if (!n) this.showHidden = false;
 		this.hiddenOpt.hidden = !n;
-		this.hiddenBtn.textContent = this.showHidden ? "Hide them again" : n === 1 ? "Show the hidden note" : `Show the ${n} hidden notes`;
+		(this.hiddenOpt.firstElementChild as HTMLElement).textContent = n === 1 ? "1 hidden note" : `${n} hidden notes`;
+		this.hiddenBtn.textContent = this.showHidden ? "Hide" : "Show";
 		this.hiddenBtn.setAttribute("aria-pressed", String(this.showHidden));
 	}
 
@@ -1063,16 +987,30 @@ export class Weave {
 			}
 			return this.toast("Couldn't snip that note");
 		}
-		// marked as taken in, so adding from its tag doesn't bring it back
-		const id = this.host.own?.id;
-		const marked = id && this.host.stamp ? this.host.stamp([it.link], id).catch(() => null) : null;
+		// it is decided that it doesn't belong here, so adding from its tag doesn't bring it back
+		const marked = this.mark(it.link, true);
 		this.undoWith(base, async (m) => {
 			await restore(m);
 			await (await marked)?.undo();
 		});
 		const name = this.nameOf(it.link);
 		this.toast(`Snipped “${name}”. The note itself is kept`);
-		if (marked && (await marked)?.failed !== 0) this.toast(`Snipped “${name}”, but couldn't write ${triagedKey(id as string)} on it`);
+		if (marked && (await marked)?.failed !== 0) this.toast(`Snipped “${name}”, but couldn't write ${triagedKey(this.host.own?.id ?? "")} on it`);
+	}
+
+	/** Triaged means that it is decided where a note goes: put on a thread or in a side lane by hand, or snipped.
+	 * Adding a note to the weave doesn't mark it, and taking it back to the basket or a loose strip takes the mark off.
+	 * One write at a time, so that quick moves of one note end up in the right order. Null without a weave ID. */
+	private mark(link: string, on: boolean): Promise<{ failed: number; undo: () => Promise<void> } | null> | null {
+		const id = this.host.own?.id;
+		if (!id || !this.host.stamp) return null;
+		const done = this.marking.then(() => this.host.stamp!([link], id, on)).catch(() => null);
+		this.marking = done;
+		return done;
+	}
+	/** Whether a note is on a thread or in a side lane, not in the basket or a loose strip. */
+	private sorted(m: WeaveModel, id: string): boolean {
+		return m.scenes.some((sc) => sc.beats.some((b) => b.item.id === id || this.sideItems(m, b).some((x) => x.id === id)));
 	}
 
 	/** Remember the state before a change that also wrote to notes, and how to take those writes back. */
@@ -1225,13 +1163,12 @@ export class Weave {
 		this.addedTo(scene, `“${this.nameOf(pick.link)}”`);
 	}
 
-	/** Notes with a tag that this weave has not taken in before, ticked off a list by the user. They go in the basket, and each is marked so it is not offered again. */
+	/** Notes with a tag that this weave has not taken in before, ticked off a list by the user. They go in the basket, and are marked once they are sorted from there. */
 	private async addTagged(): Promise<void> {
-		const { pickTagged, linkNotes, stamp } = this.host;
-		if (!pickTagged || !linkNotes || !stamp || this.busy) return;
+		const { pickTagged, linkNotes } = this.host;
+		if (!pickTagged || !linkNotes || this.busy) return;
 		const pick = await pickTagged({ ...this.host.own }, allItems(this.state).map((x) => x.link)).catch(() => null);
 		if (!pick || this.busy) return;
-		// first, so the notes are never added without what remembers them
 		if (!(await this.setOwn({ id: pick.id, tag: pick.tag }))) return;
 		this.syncId();
 		const base = this.state;
@@ -1248,17 +1185,10 @@ export class Weave {
 			}
 			return this.toast("Couldn't add those notes");
 		}
-		// only once they are safely in the weave
-		const marked = stamp([...pick.links, ...pick.here], pick.id).catch(() => null);
-		this.undoWith(base, async (m) => {
-			await unlink(m);
-			await (await marked)?.undo();
-		});
+		this.undoWith(base, unlink);
 		if (items.length) this.goTo(items[0].id);
 		const n = items.length === 1 ? "1 note" : `${items.length} notes`;
 		this.toast(`${n} added to the basket`);
-		const failed = (await marked)?.failed ?? pick.links.length;
-		if (failed) this.toast(`${n} added, but couldn't write ${triagedKey(pick.id)} on ${failed} of them`);
 	}
 
 	// ---------- render ----------
@@ -2304,8 +2234,18 @@ export class Weave {
 		const did = !cancel && d.moved && JSON.stringify(this.state) !== JSON.stringify(d.base);
 		if (cancel) this.state = d.base;
 		else if (did) {
-			this.undo.push(d.base);
-			if (this.undo.length > 50) this.undo.shift();
+			const link = allItems(this.state).find((x) => x.id === d.id)?.link, on = this.sorted(this.state, d.id);
+			const marked = link && (on || this.sorted(d.base, d.id)) ? this.mark(link, on) : null;
+			if (marked) {
+				this.undoWith(d.base, async (m) => {
+					this.host.save(m);
+					await (await marked)?.undo();
+				});
+				void marked.then((r) => r?.failed === 0 || this.toast(`Moved “${this.nameOf(link!)}”, but couldn't change ${triagedKey(this.host.own?.id ?? "")} on it`));
+			} else {
+				this.undo.push(d.base);
+				if (this.undo.length > 50) this.undo.shift();
+			}
 		}
 		this.drag = null;
 		this.wide = null;

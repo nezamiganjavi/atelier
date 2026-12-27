@@ -54,7 +54,7 @@ const save = (m: WeaveModel) => {
 	log("saved " + new Date().toLocaleTimeString());
 };
 
-/** Notes marked as taken in, as "note id". */
+/** Notes marked as triaged, as "note id". */
 const stamps = new Set<string>();
 
 const host: WeaveHost = {
@@ -111,14 +111,16 @@ const host: WeaveHost = {
 		return { link, here: have.find((l) => keyOf(l) === keyOf(link)) };
 	},
 	// ?pick= stands in here too: three tagged notes, all ticked
-	pickTagged: async (from) => ({ id: from.id ?? "lom", tag: from.tag ?? "Stories/lalka", links: ["Tagged one", "Tagged two", "Tagged three"].map((n) => ((BODIES[n] ??= "From the tag."), n)), here: ["The bill"] }),
-	own: {},
+	pickTagged: async (from) => ({ id: from.id ?? "lom", tag: from.tag ?? "Stories/lalka", links: ["Tagged one", "Tagged two", "Tagged three"].map((n) => ((BODIES[n] ??= "From the tag."), n)) }),
+	own: params.get("id") ? { id: params.get("id") as string } : {}, // ?id=lom
 	setOwn: async (own) => void (host.own = own),
-	stamp: async (links, id) => {
-		const fresh = links.filter((l) => !stamps.has(l + " " + id));
-		for (const l of fresh) stamps.add(l + " " + id);
-		return { failed: 0, undo: async () => fresh.forEach((l) => stamps.delete(l + " " + id)) };
+	stamp: async (links, id, on = true) => {
+		const turn = links.map((l) => l + " " + id).filter((k) => stamps.has(k) !== on);
+		const put = (k: string, v: boolean) => (v ? stamps.add(k) : stamps.delete(k));
+		turn.forEach((k) => put(k, on));
+		return { failed: 0, undo: async () => turn.forEach((k) => put(k, !on)) };
 	},
+	openSettings: () => log("settings"),
 	linkNotes: async (links, m) => {
 		const before = note;
 		const after = (note = replaceBlock(links.reduce((t, l) => addLink(t, l, params.get("heading") ?? ""), note), serializeWeave(m)));
