@@ -35,6 +35,7 @@ import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, liveSkin } from "./weave";
 import { attachFeel, openFrom } from "./feel";
 import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
 import { NotePicker, TaggedPicker } from "./pickers";
+import { PAINTINGS, ofTheDay } from "./pictures";
 
 export const VIEW_TYPE = "yarn-view";
 export const WEAVE_VIEW = "yarn-weave";
@@ -102,6 +103,8 @@ interface YarnSettings {
 	globalTheme: "basic" | "default" | "resonance";
 	/** Default: a book serif for titles and writing, or the plainer, cozier sans for everything. */
 	defaultType: "book" | "cozy";
+	/** Default: what lies above the pinned notes when none has a picture: "yarn" (its paintings), "none", or "folder:" and a path. */
+	pinPicture: string;
 	/** Resonance: the colour of its light. */
 	resonancePalette: "aura" | "tide" | "ember" | "meadow";
 	/** The shade of pressed-in shapes in Resonance: in the hue of the palette, or plain grey. */
@@ -147,6 +150,7 @@ const DEFAULTS: YarnSettings = {
 	cardFont: "system",
 	globalTheme: "basic",
 	defaultType: "book",
+	pinPicture: "yarn",
 	resonancePalette: "aura",
 	resonanceShade: "colour",
 	resonanceRest: true,
@@ -847,6 +851,31 @@ export default class YarnPlugin extends Plugin {
 		);
 	}
 
+	/** The vault's folders that hold pictures, with the pictures in each. */
+	pictureFolders(): Map<string, TFile[]> {
+		const out = new Map<string, TFile[]>();
+		for (const f of this.app.vault.getFiles()) {
+			if (!IMAGE_EXT.has(f.extension.toLowerCase())) continue;
+			const path = f.parent?.path ?? "/";
+			const list = out.get(path);
+			if (list) list.push(f);
+			else out.set(path, [f]);
+		}
+		return out;
+	}
+
+	/** Today's picture for above the pinned notes. A folder that is gone or empty gives way to Yarn's own. */
+	panelPicture(): string | null {
+		const from = this.settings.pinPicture;
+		if (from === "none") return null;
+		if (from.startsWith("folder:")) {
+			const dir = this.app.vault.getAbstractFileByPath(from.slice(7) || "/");
+			const own = dir instanceof TFolder ? dir.children.filter((f): f is TFile => f instanceof TFile && IMAGE_EXT.has(f.extension.toLowerCase())) : [];
+			if (own.length) return this.app.vault.getResourcePath(ofTheDay(own.sort((a, b) => (a.path < b.path ? -1 : 1))));
+		}
+		return ofTheDay(PAINTINGS);
+	}
+
 	resolveImage(link: string, sourceId: string): string | null {
 		// Only vault files: never fetch remote images.
 		if (/^[a-z][a-z0-9+.-]*:/i.test(link)) return null;
@@ -1008,6 +1037,7 @@ class YarnView extends ItemView {
 			tagLabel: (tag) => p.tagLabel(tag),
 			setStyle: (id, patch) => p.setStyle(id, patch),
 			resolveImage: (link, src) => p.resolveImage(link, src),
+			panelPicture: () => p.panelPicture(),
 			open: (id, newTab) => {
 				const f = p.file(id);
 				if (!f) return;
@@ -1538,7 +1568,7 @@ class YarnSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Global theme")
-			.setDesc("The look of the board and of weaves. Basic follows your Obsidian theme. Default is a new look still being tried out: white notes on soft lavender, strong colours, and pinned notes on one panel. Resonance is a white surface whose notes rise out of it on soft coloured light.")
+			.setDesc("The look of the board and of weaves. Basic follows your Obsidian theme. Default is a new look still being tried out: white notes on soft lavender, strong colours, and pinned notes together under a picture. Resonance is a white surface whose notes rise out of it on soft coloured light.")
 			.addDropdown((d) =>
 				d
 					.addOptions({ basic: "Basic", default: "Default (Experimental)", resonance: "Resonance (Beta)" })
@@ -1568,6 +1598,20 @@ class YarnSettingTab extends PluginSettingTab {
 							this.plugin.updateChrome();
 						}),
 				);
+			new Setting(containerEl)
+				.setName("Picture above pinned notes")
+				.setDesc("For the Default theme. Yarn's four Monet paintings, or the pictures in one of your folders, a different one each day. A pinned note with a picture of its own is shown there instead.")
+				.addDropdown((d) => {
+					d.addOptions({ yarn: "Yarn's paintings", none: "No picture" });
+					const folders = [...this.plugin.pictureFolders()].sort((a, b) => a[0].localeCompare(b[0]));
+					for (const [path, pics] of folders) d.addOption("folder:" + path, `${path === "/" ? "Top of the vault" : path} (${pics.length})`);
+					if (s.pinPicture.startsWith("folder:") && !folders.some(([path]) => "folder:" + path === s.pinPicture)) d.addOption(s.pinPicture, s.pinPicture.slice(7) + " (no pictures)");
+					d.setValue(s.pinPicture).onChange(async (v) => {
+						s.pinPicture = v;
+						await save(false);
+						this.plugin.forEachView((view) => view.board?.relook());
+					});
+				});
 		}
 		if (s.globalTheme === "resonance") {
 			new Setting(containerEl)

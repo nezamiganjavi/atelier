@@ -3103,8 +3103,7 @@ body.is-phone .workspace-leaf-content.yd-view, body.is-phone .yd-view > .view-he
 /* a picture of the board's own, over the pinned notes */
 .yarn-root.yd .yarn-panel.has-picture { padding-top: calc(var(--yd-pic-h) * .95); }
 .yarn-root.yd .yarn-panel.has-tone { --yd-n: color-mix(in oklab, oklch(from var(--yarn-tone) .36 calc(c * 1.35) h) 60%, var(--yd-deep)); }
-.yarn-panel-picture { position: absolute; top: 0; left: 0; width: 100%; height: calc(var(--yd-pic-h) * 1.75); object-fit: cover; -webkit-mask-image: linear-gradient(#000 45%, transparent); mask-image: linear-gradient(#000 45%, transparent); }
-[data-pp="full"] .yarn-panel-picture { height: 100%; -webkit-mask-image: none; mask-image: none; }
+.yarn-panel-picture { position: absolute; pointer-events: none; top: 0; left: 0; width: 100%; height: calc(var(--yd-pic-h) * 1.75); object-fit: cover; -webkit-mask-image: linear-gradient(#000 45%, transparent); mask-image: linear-gradient(#000 45%, transparent); }
 /* or none: the pinned notes lie on the board itself, first of all */
 .yarn-root.yd .yarn-panel.is-bare { padding: 0; background: none !important; box-shadow: none; overflow: visible; border-radius: 0; }
 .yarn-root.yd .yarn-panel.is-bare .yarn-card { box-shadow: var(--yd-shadow); }

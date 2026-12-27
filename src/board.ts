@@ -183,6 +183,7 @@ export class Board {
 	private pinnedCount = 0;
 	/** The panel holding the pinned notes, over the first columns, in looks that have one. */
 	private panel: HTMLElement | null = null;
+	private panelImg: HTMLImageElement | null = null;
 	/** The big notes, worked out for what is on the board: two columns wide, or tall. */
 	private shapes = new Map<string, "wide" | "tall">();
 	/** Where the last few big notes went, to spread the next ones. */
@@ -801,11 +802,22 @@ export class Board {
 		const url = this.host.panelPicture?.() ?? null;
 		panel.classList.toggle("is-bare", !url);
 		if (!url) return;
-		const img = el("img", "yarn-panel-picture");
-		img.alt = "";
-		img.addEventListener("load", () => pictureTone(img, panel));
-		img.src = url;
-		panel.prepend(img);
+		// the same picture is kept when the board is laid out again, so it doesn't blink
+		let img = this.panelImg;
+		if (!img || img.getAttribute("src") !== url) {
+			img = this.panelImg = el("img", "yarn-panel-picture");
+			img.alt = "";
+			img.src = url;
+		}
+		const pic = img;
+		pic.onload = () => pictureTone(pic, panel);
+		pic.onerror = () => {
+			pic.remove();
+			panel.classList.remove("has-picture");
+			panel.classList.add("is-bare");
+		};
+		if (pic.complete && pic.naturalWidth) pictureTone(pic, panel);
+		panel.prepend(pic);
 		panel.classList.add("has-picture");
 	}
 
