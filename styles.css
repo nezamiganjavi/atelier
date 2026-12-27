@@ -2526,14 +2526,14 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 }
 
 /* ---------- weave: the board's floating + (a new note in the scene in view) ---------- */
-.yw-root .yw-wrap { position: relative; }
+.yw-root .yw-wrap { position: relative; --fab-size: 60px; --fab-bottom: calc(20px + var(--yw-inset) + env(safe-area-inset-bottom, 0px)); }
+.yw-root:has(> .yw-shelf.yw-bottom) .yw-wrap { --fab-bottom: 20px; }
 .yw-root .yw-fab {
-	position: absolute; right: 18px; bottom: calc(20px + var(--yw-inset) + env(safe-area-inset-bottom, 0px)); z-index: 6;
+	position: absolute; right: 18px; bottom: var(--fab-bottom); z-index: 7;
 	display: flex; align-items: center; justify-content: center; width: 60px; height: 60px; padding: 0; border: none; border-radius: 18px;
 	background: var(--accent); color: var(--on-accent); box-shadow: 0 3px 6px rgba(0, 0, 0, .2), 0 8px 20px rgba(0, 0, 0, .18);
 	cursor: pointer; -webkit-tap-highlight-color: transparent; transition: bottom 150ms ease, transform 120ms ease, box-shadow 120ms ease, opacity 160ms ease;
 }
-.yw-root:has(> .yw-shelf.yw-bottom) .yw-fab { bottom: 20px; }
 .yw-root .yw-fab:active { transform: scale(.94); }
 /* out of the way while Options is open or a note is being carried */
 .yw-root .yw-wrap:has(> .yw-panel:not([hidden])) > .yw-fab, .yw-root.yw-is-dragging .yw-fab { opacity: 0; pointer-events: none; transform: scale(.9); }
@@ -2548,3 +2548,62 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 	.yw-root.yw-root[data-skin="resonance"] .yw-fab:hover svg { transform: rotate(90deg); }
 }
 .yw-root.yw-root[data-skin="resonance"] .yw-fab:active { transform: translateY(1px) scale(.96); box-shadow: var(--yg-well), 0 0 0 1px var(--yg-edge); background-color: var(--yg-ground); }
+
+/* the + unfolds into its options, as Obsidian's own + does on phones; the + turns into a round × */
+.yw-root.yw-root[data-skin="resonance"] .yw-wrap { --fab-size: 56px; }
+.yw-root .yw-fab { transition: bottom 150ms ease, transform 120ms ease, box-shadow 120ms ease, opacity 160ms ease, border-radius 220ms ease; }
+.yw-root .yw-fab svg { transition: transform 220ms cubic-bezier(.2, .9, .25, 1); }
+.yw-root .yw-is-plus > .yw-fab { border-radius: 50%; }
+.yw-root.yw-root .yw-wrap.yw-is-plus > .yw-fab.yw-fab svg { transform: rotate(45deg); }
+.yw-root .yw-plus-scrim { position: absolute; inset: 0; z-index: 6; display: none; }
+.yw-root .yw-is-plus > .yw-plus-scrim { display: block; }
+.yw-root .yw-plus-menu {
+	position: absolute; right: 18px; bottom: calc(var(--fab-bottom) + var(--fab-size) + 10px); z-index: 7;
+	display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none;
+}
+.yw-root .yw-is-plus > .yw-plus-menu { pointer-events: auto; }
+.yw-root button.yw-plus-item {
+	display: flex; align-items: center; gap: 12px; height: 52px; margin: 0; padding: 0 24px 0 20px; border: 0; border-radius: 999px;
+	background: color-mix(in srgb, var(--fab, var(--accent)) 20%, var(--card)); color: var(--fg);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, .14), 0 6px 16px rgba(0, 0, 0, .1); font: 500 16px/1 var(--ui); white-space: nowrap;
+	cursor: pointer; -webkit-tap-highlight-color: transparent;
+	opacity: 0; visibility: hidden; transform: translateY(18px) scale(.7); transform-origin: 100% 100%;
+	transition: opacity 110ms ease, transform 140ms ease, visibility 0s 140ms, background-color 120ms ease;
+}
+.yw-root .yw-is-plus > .yw-plus-menu > .yw-plus-item {
+	opacity: 1; visibility: visible; transform: none;
+	transition: opacity 140ms ease calc(var(--i) * 35ms), transform 260ms cubic-bezier(.2, 1.2, .35, 1) calc(var(--i) * 35ms), visibility 0s, background-color 120ms ease;
+}
+.yw-root .yw-plus-item svg { flex: none; width: 21px; height: 21px; }
+@media (hover: hover) { .yw-root button.yw-plus-item:hover { background: color-mix(in srgb, var(--fab, var(--accent)) 32%, var(--card)); } }
+.yw-root button.yw-plus-item:active { background: color-mix(in srgb, var(--fab, var(--accent)) 38%, var(--card)); }
+.yw-root button.yw-plus-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Resonance: white pills that hover on the same light as the + */
+.yw-root.yw-root[data-skin="resonance"] button.yw-plus-item {
+	height: 48px; background: var(--yg-surface); color: var(--yg-ink);
+	box-shadow: -3px -3px 9px var(--yg-hi), 0 0 0 1px var(--yg-edge), 0 1px 2px var(--yg-contact), -8px 10px 24px -8px color-mix(in oklab, var(--yg-g1) 65%, transparent), 8px 12px 26px -8px color-mix(in oklab, var(--yg-g2) 65%, transparent);
+}
+.yw-root.yw-root[data-skin="resonance"] .yw-plus-item svg { color: var(--yg-accent); }
+@media (hover: hover) { .yw-root.yw-root[data-skin="resonance"] button.yw-plus-item:hover { background: color-mix(in oklab, var(--yg-accent) 7%, var(--yg-surface)); } }
+.yw-root.yw-root[data-skin="resonance"] button.yw-plus-item:active { background: var(--yg-ground); box-shadow: var(--yg-well), 0 0 0 1px var(--yg-edge); }
+@media (prefers-reduced-motion: reduce) { .yw-root .yw-wrap > .yw-plus-menu > .yw-plus-item, .yw-root .yw-wrap > .yw-fab svg { transition: none; } }
+/* options go with the + when it steps aside */
+.yw-root .yw-wrap:has(> .yw-panel:not([hidden])) > .yw-plus-menu, .yw-root.yw-is-dragging .yw-plus-menu { display: none; }
+
+/* ---------- picking a note of the vault for a weave ---------- */
+.yarn-pick-title { display: flex; align-items: baseline; gap: 8px; }
+.yarn-pick-title > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.yarn-pick-here { flex: none; margin-left: auto; font-size: var(--font-ui-smaller, 12px); color: var(--text-muted); }
+.yarn-pick-text { font-size: var(--font-ui-smaller, 12px); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.yarn-pick-text:empty { display: none; }
+
+/* ---------- adding notes from a tag: a list to tick ---------- */
+.yarn-tagged .modal-content { display: flex; flex-direction: column; min-height: 0; }
+.yarn-tagged-head { display: flex; justify-content: flex-end; margin: 4px 0; min-height: 28px; }
+.yarn-tagged-list { flex: 1 1 auto; min-height: 120px; max-height: 46vh; overflow-y: auto; border-top: 1px solid var(--background-modifier-border); border-bottom: 1px solid var(--background-modifier-border); }
+.yarn-tagged-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 4px; cursor: pointer; }
+.yarn-tagged-row + .yarn-tagged-row { border-top: 1px solid var(--background-modifier-border); }
+.yarn-tagged-row input[type="checkbox"] { flex: none; margin: 3px 0 0; }
+.yarn-tagged-text { flex: 1; min-width: 0; }
+.yarn-tagged-title { overflow-wrap: anywhere; line-height: 1.35; }
+.yarn-tagged-none { padding: 24px 4px; color: var(--text-muted); text-align: center; }
