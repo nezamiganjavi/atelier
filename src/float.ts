@@ -277,7 +277,20 @@ export class FloatWindow {
 		if (f.native.isMinimized()) f.native.restore();
 		f.native.focus();
 		this.app.workspace.setActiveLeaf(f.leaf, { focus: true });
-		if (f.leaf.view instanceof MarkdownView) f.leaf.view.editor.focus();
+		this.land(f);
+		// The system hands the window over a moment after it is asked to, and a page that did not have the
+		// keyboard yet can miss the cursor. So look again, and only act if it is not there.
+		for (const ms of [60, 200, 450]) window.setTimeout(() => this.float === f && this.land(f), ms);
+	}
+	/** Put the keyboard to use in the window: the typing cursor in a note, or the last note read in the list. */
+	private land(f: Float): void {
+		const n = f.native;
+		if (!n || n.isDestroyed() || !n.isFocused()) return; // gone, or already back in the other app
+		// on Windows a window can be in front while its page is still without the keyboard
+		if (!f.doc.hasFocus()) n.webContents.focus();
+		const v = f.leaf.view;
+		if (v instanceof ThreadView) v.takeFocus();
+		else if (v instanceof MarkdownView && v.getMode() === "source" && !v.editor.hasFocus()) v.editor.focus();
 	}
 	/** From any app: to the window, and from the window back to the app that was in use before it. */
 	private swap(): void {
@@ -355,6 +368,25 @@ export class ThreadView extends ItemView {
 		this.registerDomEvent(this.contentEl, "scroll", () => {
 			if (this.source) this.float.scrolls.set(this.source.path, this.contentEl.scrollTop);
 		});
+		// up and down walk the list; Enter opens, as on any button
+		this.registerDomEvent(this.contentEl, "keydown", (e) => {
+			const by = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+			if (!by || e.ctrlKey || e.altKey || e.metaKey) return;
+			const all = this.stops();
+			const at = all.indexOf(this.contentEl.doc.activeElement as HTMLElement);
+			e.preventDefault();
+			all[at < 0 ? 0 : at + by]?.focus();
+		});
+	}
+	/** What the arrow keys stop at: scene names and the notes that are showing. */
+	private stops(): HTMLElement[] {
+		return this.contentEl.findAll(".yf-scene-head, .yf-scene:not(.is-folded) .yf-row:not(:disabled)");
+	}
+	/** Give the list the keyboard, on the note read last (or the first one), without scrolling the list away. */
+	takeFocus(): void {
+		if (this.contentEl.contains(this.contentEl.doc.activeElement)) return;
+		const all = this.stops();
+		(all.find((e) => e.hasClass("is-last")) ?? all.find((e) => e.hasClass("yf-row")) ?? all[0])?.focus({ preventScroll: true });
 	}
 
 	async draw(): Promise<void> {

@@ -26,7 +26,7 @@ import {
 	Scope,
 } from "obsidian";
 import { Board, BoardHost, BoardState, NoteRef, NoteStyle, SearchTiming } from "./board";
-import { FLOAT_ICON, FloatWindow } from "./float";
+import { FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
 import { readSyncStatus, watchSyncStatus } from "./syncstatus";
 import { FAB_PRESETS } from "./palette";
@@ -92,7 +92,6 @@ interface YarnSettings {
 	scrubber: boolean;
 	overflow: "ellipsis" | "fade" | "none";
 	chipOverflow: "fade" | "ellipsis";
-	layout: "grid" | "list";
 	fabColor: string;
 	/** Lines of "tag = Display name". */
 	tagNames: string;
@@ -136,7 +135,6 @@ const DEFAULTS: YarnSettings = {
 	scrubber: true,
 	overflow: "ellipsis",
 	chipOverflow: "fade",
-	layout: "grid",
 	fabColor: "",
 	tagNames: "",
 	hideChrome: false,
@@ -174,6 +172,7 @@ export default class YarnPlugin extends Plugin {
 
 	async onload(): Promise<void> {
 		this.settings = Object.assign({}, DEFAULTS, await this.loadData());
+		delete (this.settings as { layout?: string }).layout; // up to 1.3.0 the board could also be a list
 		this.settings.weave = Object.assign({}, DEFAULTS.weave, this.settings.weave);
 		// Yarn, Indigo and Quiet are archived: a weave that was set to one of them is drawn in Snap.
 		this.settings.weave.skin = liveSkin(this.settings.weave.skin);
@@ -317,6 +316,13 @@ export default class YarnPlugin extends Plugin {
 				for (const ref of watchSyncStatus(this.app, showSync)) this.registerEvent(ref);
 				showSync();
 			}
+			const statusBar = document.querySelector(".status-bar");
+			if (!Platform.isMobile && statusBar) {
+				const seen = new ResizeObserver(() => this.liftFabs());
+				seen.observe(statusBar);
+				this.register(() => seen.disconnect());
+				this.registerEvent(this.app.workspace.on("resize", () => this.liftFabs()));
+			}
 			if (this.settings.openOnStartup) void this.activate(false);
 		});
 	}
@@ -341,6 +347,7 @@ export default class YarnPlugin extends Plugin {
 		});
 		this.forEachWeave((v) => {
 			v.weave?.setBottomInset(this.bottomInset());
+			v.weave?.setFabLift(this.statusBarLift(v.contentEl));
 			v.weave?.syncFull();
 		});
 		this.applyTheme();
@@ -517,6 +524,21 @@ export default class YarnPlugin extends Plugin {
 		if (r.height === 0) return 0;
 		// While Obsidian slides the bar away on scroll, fall back to its own height.
 		return r.top < window.innerHeight ? window.innerHeight - r.top : r.height + 12;
+	}
+
+	/** Desktop: how far Obsidian's status bar, which floats over the bottom right of the window, reaches up over this view. */
+	statusBarLift(el: HTMLElement): number {
+		if (Platform.isMobile || el.ownerDocument !== document) return 0;
+		const bar = document.querySelector<HTMLElement>(".status-bar")?.getBoundingClientRect();
+		const view = el.getBoundingClientRect();
+		if (!bar?.height || !view.height || bar.left >= view.right || bar.right <= view.left || bar.top >= view.bottom) return 0;
+		return Math.ceil(view.bottom - bar.top);
+	}
+
+	/** Keep each + clear of the status bar as panes move and as the bar appears, goes or grows. */
+	private liftFabs(): void {
+		this.forEachView((v) => v.board?.updateInsets());
+		this.forEachWeave((v) => v.weave?.setFabLift(this.statusBarLift(v.contentEl)));
 	}
 
 	forEachView(fn: (v: YarnView) => void): void {
@@ -1003,9 +1025,6 @@ class YarnView extends ItemView {
 			get overflow() {
 				return p.settings.overflow;
 			},
-			get layout() {
-				return p.settings.layout;
-			},
 			get sortKind() {
 				return p.settings.sort === "name" ? ("name" as const) : ("date" as const);
 			},
@@ -1019,14 +1038,10 @@ class YarnView extends ItemView {
 				return p.settings.hideChrome;
 			},
 			setChromeHidden: (hidden) => p.setChromeHidden(hidden),
-			bottomInset: () => p.bottomInset(),
+			bottomInset: () => p.bottomInset() + p.statusBarLift(this.contentEl),
 			// Desktop has Obsidian's own icon in the status bar; on phones and tablets it is tucked in the sidebar.
 			syncStatus: () => (Platform.isMobile ? readSyncStatus(this.app) : null),
 			index: p.searchIndex,
-			setLayout: (layout) => {
-				p.settings.layout = layout;
-				void p.saveSettings();
-			},
 		};
 		this.contentEl.empty();
 		this.board = new Board(this.contentEl, host);
@@ -1092,7 +1107,6 @@ class WeaveView extends ItemView {
 			this.weave?.openFind();
 			return false;
 		});
-		if (plugin.floating) this.addAction(FLOAT_ICON, "Float this thread on top of other apps", () => this.file && void plugin.floating?.open(this.file, true));
 	}
 
 	getViewType(): string {
@@ -1193,6 +1207,7 @@ class WeaveView extends ItemView {
 				if (d) void this.app.workspace.getLeaf(!Platform.isMobile).openFile(d);
 				else void this.app.workspace.openLinkText(link, file.path, !Platform.isMobile);
 			},
+			float: p.floating ? () => void p.floating?.open(file, true) : undefined,
 			openSource: () => void this.app.workspace.getLeaf(Platform.isMobile ? false : "tab").openFile(file, { active: true }),
 			save: (m) => this.queueSave(m),
 			// right-click menu on a note: desktop only (on a phone a long press lifts the note)

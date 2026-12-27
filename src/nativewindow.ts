@@ -18,7 +18,7 @@ export interface NativeWindow {
 	setMinimumSize(w: number, h: number): void;
 	isAlwaysOnTop(): boolean;
 	setAlwaysOnTop(on: boolean): void;
-	webContents: { getBackgroundThrottling(): boolean; setBackgroundThrottling(on: boolean): void };
+	webContents: { focus(): void; getBackgroundThrottling(): boolean; setBackgroundThrottling(on: boolean): void };
 }
 interface Remote {
 	BrowserWindow: { getAllWindows(): NativeWindow[] };
