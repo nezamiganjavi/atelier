@@ -307,7 +307,16 @@ export default class YarnPlugin extends Plugin {
 			this.registerEvent(this.app.vault.on("delete", refresh));
 			this.registerEvent(this.app.vault.on("rename", refresh));
 			this.registerEvent(this.app.vault.on("modify", refresh));
-			const weaveTexts = debounce(() => this.forEachWeave((v) => v.weave?.refreshTexts()), 1500, true);
+			const edited = new Set<string>();
+			const weaveTexts = debounce(
+				() => {
+					const paths = new Set(edited);
+					edited.clear();
+					this.forEachWeave((v) => v.notesEdited(paths));
+				},
+				1500,
+				true,
+			);
 			this.registerEvent(
 				this.app.vault.on("modify", (f) => {
 					let own = false;
@@ -317,6 +326,7 @@ export default class YarnPlugin extends Plugin {
 							v.sourceChanged();
 						}
 					});
+					edited.add(f.path);
 					if (!own) weaveTexts();
 				}),
 			);
@@ -1271,6 +1281,14 @@ class WeaveView extends ItemView {
 
 	private dest(link: string): TFile | null {
 		return this.file ? this.plugin.linkDest(link, this.file.path) : null;
+	}
+
+	/** Notes at these paths were changed. */
+	notesEdited(paths: Set<string>): void {
+		void this.weave?.refreshTexts((link) => {
+			const d = this.dest(link);
+			return !!d && paths.has(d.path);
+		});
 	}
 
 	/** Read the note and bring its weave in step with its links. Returns the model and whether the block needs rewriting. */

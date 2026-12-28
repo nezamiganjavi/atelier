@@ -412,6 +412,8 @@ export class Weave {
 	private raf = 0;
 	/** Watches notes that their row can stretch taller (see fillStretched). */
 	private fill: ResizeObserver | null = null;
+	/** The cards it watches. */
+	private filling = new Set<Element>();
 	private centreRo: ResizeObserver | null = null;
 	private sortedEl!: HTMLElement;
 	private narrow = false;
@@ -487,13 +489,40 @@ export class Weave {
 		this.syncEye();
 	}
 
-	/** Forget cached note text, e.g. after notes were edited. */
-	refreshTexts(): void {
-		this.texts.clear();
-		this.hay.clear();
-		this.raws.clear();
-		if (!this.drag) this.render(false);
+	/**
+	 * Notes were edited: read those again, and show what changed on the cards where they stand. The board is not drawn
+	 * again for it, since that shows, and notes are saved every few seconds while one is being written.
+	 */
+	async refreshTexts(edited: (link: string) => boolean): Promise<void> {
+		const links = [...new Set([...this.texts.keys(), ...this.hay.keys(), ...this.raws.keys()])].filter(edited);
+		for (const l of links) {
+			this.hay.delete(l);
+			this.raws.delete(l);
+		}
+		if (links.length && this.findBox && !this.findBox.hidden) void this.loadHay();
+		if (this.busy) return links.forEach((l) => this.texts.delete(l)); // drawn again when the note is dropped
+		const cards = () => Array.from(this.root.querySelectorAll<HTMLElement>(Q(".card[data-link]")));
+		const info = (c: HTMLElement) => this.host.info(c.dataset.link as string);
+		// a note that was made or went missing since has other buttons
+		if (cards().some((c) => info(c).missing !== c.classList.contains(K("is-missing")))) this.render(false, this.place());
+		for (const c of cards()) {
+			if (!edited(c.dataset.link as string)) continue;
+			const { color } = info(c);
+			if (color) c.dataset.color = color;
+			else delete c.dataset.color;
+		}
+		const run = ++this.textRun;
+		const read = await Promise.all(links.filter((l) => this.texts.has(l)).map(async (l) => [l, await this.host.read(l).catch(() => null)] as const));
+		const fresh = read.filter((x): x is readonly [string, string] => x[1] !== null && x[1] !== this.texts.get(x[0]));
+		if (!fresh.length) return;
+		// a note was picked up meanwhile, or these were edited again: whoever draws them next reads them
+		if (run !== this.textRun || this.busy) return fresh.forEach(([l]) => this.texts.delete(l));
+		const place = this.place();
+		for (const [l, body] of fresh) this.fillText(l, body);
+		if (place) this.keepPlace(place);
+		if (fresh.some(([l]) => !this.host.info(l).title)) this.syncLine();
 	}
+	private textRun = 0;
 
 	/** Apply look and theme again after a setting changed. */
 	restyle(): void {
@@ -1275,24 +1304,14 @@ export class Weave {
 
 	// ---------- render ----------
 
-	private text(it: WItem): string {
+	private text(it: Pick<WItem, "link">): string {
 		const t = this.texts.get(it.link);
 		if (t === undefined && !this.loading.has(it.link)) {
 			this.loading.add(it.link);
 			void this.host.read(it.link).then(
 				(body) => {
 					this.loading.delete(it.link);
-					this.texts.set(it.link, body);
-					// fill it in where the card already stands, without redrawing the board
-					this.root.querySelectorAll<HTMLElement>(Q(".card")).forEach((c) => {
-						if (c.dataset.link !== it.link) return;
-						const b = c.querySelector<HTMLElement>(Q(".b"));
-						if (b) b.textContent = body;
-						c.classList.toggle(K("no-body"), !body);
-					});
-					this.root.querySelectorAll<HTMLElement>(Q(".peek-t[data-untitled]")).forEach((c) => {
-						if (c.dataset.untitled === it.link) c.textContent = this.shortName(it);
-					});
+					this.fillText(it.link, body);
 				},
 				() => this.loading.delete(it.link),
 			);
@@ -1300,8 +1319,27 @@ export class Weave {
 		return t ?? "";
 	}
 
+	/** Show a note's text where its cards already stand, without redrawing the board. */
+	private fillText(link: string, body: string): void {
+		this.texts.set(link, body);
+		this.root.querySelectorAll<HTMLElement>(Q(".card")).forEach((c) => {
+			if (c.dataset.link !== link) return;
+			const b = c.querySelector<HTMLElement>(Q(".b"));
+			if (b) b.textContent = body;
+			c.classList.toggle(K("no-body"), !body);
+			// in a stretched row the card may keep its height, and still have room for more lines now
+			if (this.filling.has(c)) {
+				this.fill?.unobserve(c);
+				this.fill?.observe(c);
+			}
+		});
+		this.root.querySelectorAll<HTMLElement>(Q(".peek-t[data-untitled]")).forEach((c) => {
+			if (c.dataset.untitled === link) c.textContent = this.shortName({ link });
+		});
+	}
+
 	/** A note in a few words, for places with room for no more: its title, or how it begins when it has none. */
-	private shortName(it: WItem): string {
+	private shortName(it: Pick<WItem, "link">): string {
 		const t = this.host.info(it.link).title;
 		if (t) return t;
 		const body = this.text(it).replace(/\s+/g, " ").trim();
@@ -1959,6 +1997,7 @@ export class Weave {
 	 * ResizeObserver reads card sizes after layout, so nothing is measured while the board is being built. */
 	private fillStretched(rows: HTMLElement[]): void {
 		this.fill?.disconnect();
+		this.filling.clear();
 		if ((!["snap", "default"].includes(this.root.dataset.skin ?? "") && this.root.dataset.form !== "snap") || this.host.ui.density !== "peek" || !rows.length) return;
 		this.fill ??= new ResizeObserver((entries) => {
 			let lh = 0;
@@ -1980,7 +2019,9 @@ export class Weave {
 		for (const r of rows) {
 			for (const cell of Array.from(r.children)) {
 				const card = cell.classList.contains(K("mid")) ? cell.firstElementChild : cell.lastElementChild;
-				if (card) this.fill.observe(card);
+				if (!card) continue;
+				this.fill.observe(card);
+				this.filling.add(card);
 			}
 		}
 	}
