@@ -1233,7 +1233,7 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 .yw-root .yw-btn.yw-eye svg { display: block; width: 16px; height: 16px; }
 .yw-root .yw-btn.yw-eye[aria-pressed="true"] { background: var(--sunk); border-color: var(--line); color: var(--accent); }
 .yw-root .yw-wrap { flex: 1; min-height: 0; display: flex; }
-.yw-root .yw-scroller { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: 12px calc(96px + var(--yw-fab-lift)); background: var(--ground-image); padding-left: 12px; padding-right: 12px; }
+.yw-root .yw-scroller { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: 12px calc(96px + var(--under, 0px) + var(--yw-fab-lift)); background: var(--ground-image); padding-left: 12px; padding-right: 12px; }
 .yw-root .yw-board { position: relative; max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
 /* Weave width setting: Narrow is the 900px above; a phone is narrower than any of them anyway. */
 .yw-root[data-width="medium"] .yw-board { max-width: 1240px; }
@@ -1894,7 +1894,7 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 .yw-root.yw-root[data-skin="resonance"] .yw-btn[aria-pressed="true"] { background: var(--yg-sunk); color: var(--yg-ink); }
 .yw-root.yw-root[data-skin="resonance"] .yw-btn:disabled { opacity: .35; }
 
-.yw-root.yw-root[data-skin="resonance"] .yw-scroller { padding: 8px 16px calc(96px + var(--yw-fab-lift)); }
+.yw-root.yw-root[data-skin="resonance"] .yw-scroller { padding: 8px 16px calc(96px + var(--under, 0px) + var(--yw-fab-lift)); }
 .yw-root.yw-root[data-skin="resonance"] .yw-board { gap: 16px; }
 .yw-root.yw-root[data-skin="resonance"] .yw-basket,
 .yw-root.yw-root[data-skin="resonance"] .yw-scene { padding: 12px; gap: 8px; background: var(--yg-ground);  box-shadow: var(--yg-raised); }
@@ -2786,6 +2786,28 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 .yw-root .yw-line-new { color: var(--muted); }
 /* a message shows above it */
 .yw-root[data-line] .yw-toast { bottom: calc(88px + var(--yw-inset) + var(--yw-fab-lift) + env(safe-area-inset-bottom, 0px)); }
+.yw-root .yw-stop-of::before { content: " of "; }
+
+/* Android: Obsidian's own bar and + float over the foot of the view, and its + is the weave's (setNativeFoot).
+   The timeline stands between them, or above them when the bar is too long. */
+.yw-root[data-foot] .yw-wrap > :is(.yw-fab, .yw-plus-menu, .yw-plus-scrim) { display: none; }
+.yw-root[data-foot][data-line="one"] .yw-line { right: 12px; }
+.yw-root[data-foot="above"] { --under: 76px; }
+.yw-root[data-foot][data-line="all"] .yw-line { margin-right: 12px; }
+.yw-root.yw-root.yw-root[data-foot="between"][data-line="one"] .yw-line {
+	left: calc(var(--foot-left) + 10px); right: calc(var(--foot-right) + 10px); max-width: none; height: 48px; border-radius: 17px;
+	bottom: calc(var(--foot-mid) - 24px + env(safe-area-inset-bottom, 0px));
+}
+.yw-root[data-foot="between"][data-line="one"] .yw-stop { min-width: 0; }
+.yw-root[data-foot="between"][data-line="one"] .yw-stop-of::before { content: "/"; }
+.yw-root[data-foot="between"] .yw-wrap { --fab-bottom: calc(var(--yw-inset) - var(--fab-size) + env(safe-area-inset-bottom, 0px)); } /* the list and messages stand right above */
+.yw-root[data-foot="between"][data-line="one"] .yw-toast { bottom: calc(8px + var(--yw-inset) + env(safe-area-inset-bottom, 0px)); }
+.yw-root[data-foot="between"][data-line="all"]:not(:has(> .yw-shelf.yw-bottom)) .yw-line { margin-left: calc(var(--foot-left) + 10px); margin-right: calc(var(--foot-right) + 10px); margin-bottom: calc(var(--foot-mid) - 28px + env(safe-area-inset-bottom, 0px)); }
+/* the notes fade out under the row */
+.yw-root[data-foot] .yw-wrap::after {
+	content: ""; position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; height: calc(var(--yw-inset) + 24px + env(safe-area-inset-bottom, 0px)); pointer-events: none;
+	background: linear-gradient(to top, var(--bg) 45%, transparent);
+}
 
 /* looks */
 .yw-root.yw-root[data-skin="margin"] .yw-line { border-radius: 0; background: transparent; }
@@ -3215,7 +3237,7 @@ body.is-phone .workspace-leaf-content.yd-view, body.is-phone .yd-view > .view-he
 .yw-root[data-skin="default"][data-line="all"] .yw-wrap::after { content: ""; grid-area: 1 / 1; align-self: end; z-index: 3; height: 16px; margin-right: 12px; pointer-events: none; background: linear-gradient(to top, var(--yd-page), transparent); }
 
 /* --- scenes: an open one is a panel, a folded one only an outline --- */
-.yw-root[data-skin="default"] .yw-scroller { padding: 2px 18px calc(96px + var(--yw-fab-lift)); }
+.yw-root[data-skin="default"] .yw-scroller { padding: 2px 18px calc(96px + var(--under, 0px) + var(--yw-fab-lift)); }
 .yw-root[data-skin="default"] .yw-board { gap: 10px; }
 .yw-root[data-skin="default"] .yw-scene { padding: 8px 13px 13px; gap: 4px; }
 .yw-root[data-skin="default"] .yw-scene.yw-is-collapsed { padding-block: 5px; background: transparent; box-shadow: inset 0 0 0 1px var(--yd-edge); }

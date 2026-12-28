@@ -396,6 +396,7 @@ export class Weave {
 	private centreRo: ResizeObserver | null = null;
 	private sortedEl!: HTMLElement;
 	private narrow = false;
+	private nativeFoot: { left: number; right: number; mid: number } | null = null;
 	private sizeRo: ResizeObserver | null = null;
 	/** Narrow view, basket on the right: the button that stands in for it, and whether the basket is open. Always closed at first. */
 	private basketBtn!: HTMLButtonElement;
@@ -535,12 +536,33 @@ export class Weave {
 		this.root.style.setProperty("--yw-fab-lift", px + "px");
 	}
 
+	/**
+	 * The phone app's own buttons stand over the foot of the view, and its + holds this weave's options (see
+	 * `plusOptions`): how far they reach in from the left and the right, and how high their middle is. null: no such
+	 * buttons, and the weave shows its own +.
+	 */
+	setNativeFoot(foot: { left: number; right: number; mid: number } | null): void {
+		if (JSON.stringify(foot) === JSON.stringify(this.nativeFoot)) return;
+		this.nativeFoot = foot;
+		if (foot) this.showPlus(false);
+		this.syncFoot();
+		this.syncLine();
+	}
+	/** The timeline goes between the app's buttons if there is room, and above them otherwise. */
+	private syncFoot(): void {
+		const { root, nativeFoot: f } = this;
+		if (!f) return void delete root.dataset.foot;
+		root.dataset.foot = (root.clientWidth || window.innerWidth) - f.left - f.right >= 150 ? "between" : "above";
+		for (const k of ["left", "right", "mid"] as const) root.style.setProperty("--foot-" + k, f[k] + "px");
+	}
+
 	private isNarrow(): boolean {
 		// a view in a background tab has no size yet: go by the window, and by the view once it shows
 		return (this.root.clientWidth || window.innerWidth) < NARROW;
 	}
 	private onSize(): void {
 		if (!this.root.clientWidth || this.busy) return;
+		this.syncFoot();
 		const narrow = this.isNarrow();
 		if (narrow === this.narrow) return;
 		this.narrow = narrow;
@@ -1054,26 +1076,32 @@ export class Weave {
 		return open ?? folded;
 	}
 
-	/** The + unfolds into its options, the most used nearest to it. */
+	/** What the + offers, the most used last. `icon` is the Lucide name of the picture in `path`. */
+	plusOptions(): Array<{ title: string; hint: string; icon: string; path: string[]; run(): void }> {
+		const { addNote, pickTagged, pickNote, linkNotes, stamp, setOwn } = this.host;
+		const all = [];
+		if (pickTagged && linkNotes && stamp && setOwn) all.push({ title: "From a tag", hint: "Add notes with a tag that this weave has not had yet", icon: "lucide-tag", path: TAG, run: () => void this.addTagged() });
+		if (pickNote && linkNotes) all.push({ title: "Existing note", hint: "Add a note from your vault to the thread", icon: "lucide-file-search", path: FILE_FIND, run: () => void this.addExisting() });
+		if (addNote) all.push({ title: "New note", hint: "Make a note and add it to the thread", icon: "lucide-square-pen", path: PEN, run: () => void this.addNote() });
+		return all;
+	}
+	/** The + unfolds into its options. */
 	private buildPlus(wrap: HTMLElement, fab: HTMLButtonElement): void {
 		const scrim = el("div", "plus-scrim", wrap);
 		const menu = (this.plusMenu = el("div", "plus-menu", wrap));
 		menu.setAttribute("role", "menu");
 		menu.setAttribute("aria-label", "Add to the weave");
-		const option = (label: string, hint: string, icon: SVGSVGElement, run: () => void) => {
+		for (const { title, hint, path, run } of this.plusOptions()) {
 			const b = el("button", "plus-item", menu);
 			b.setAttribute("role", "menuitem");
 			b.title = hint;
-			b.append(icon);
-			el("span", "", b, label);
+			b.append(lineIcon(path));
+			el("span", "", b, title);
 			b.addEventListener("click", () => {
 				this.showPlus(false);
 				run();
 			});
-		};
-		if (this.host.pickTagged && this.host.linkNotes && this.host.stamp && this.host.setOwn) option("From a tag", "Add notes with a tag that this weave has not had yet", lineIcon(TAG), () => void this.addTagged());
-		if (this.host.pickNote && this.host.linkNotes) option("Existing note", "Add a note from your vault to the thread", lineIcon(FILE_FIND), () => void this.addExisting());
-		option("New note", "Make a note and add it to the thread", lineIcon(PEN), () => void this.addNote());
+		}
 		// unfold from the button up
 		Array.from(menu.children).reverse().forEach((b, i) => (b as HTMLElement).style.setProperty("--i", String(i)));
 		menu.addEventListener("keydown", (e) => {
@@ -1572,7 +1600,8 @@ export class Weave {
 			}
 		}
 		// lit by the browser as rows come and go, so scrolling measures nothing
-		const covered = narrow ? 76 + (parseFloat(this.root.style.getPropertyValue("--yw-inset")) || 0) : 16;
+		const inset = parseFloat(this.root.style.getPropertyValue("--yw-inset")) || 0;
+		const covered = !narrow ? 16 : this.root.dataset.foot === "between" ? inset : 76 + inset;
 		this.lineIo = new IntersectionObserver((entries) => {
 			for (const e of entries) {
 				const row = e.target as HTMLElement;
@@ -1622,7 +1651,9 @@ export class Weave {
 			b.setAttribute("aria-haspopup", "menu");
 			const top = el("span", "stop-top", b);
 			el("span", "stop-name", top, now.name);
-			el("span", "stop-n", top, `${at + 1} of ${state.scenes.length}`);
+			const n = el("span", "stop-n", top, String(at + 1));
+			el("span", "stop-of", n);
+			n.append(String(state.scenes.length));
 			this.dashes(b, now);
 			// what is on screen of it already (the observer only reports changes)
 			this.board.querySelectorAll<HTMLElement>(Q(".row.seen")).forEach((r) => this.marks.get(r.dataset.beat || "")?.classList.add(K("lit")));

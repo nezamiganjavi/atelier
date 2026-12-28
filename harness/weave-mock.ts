@@ -210,6 +210,22 @@ if (ui.skin === "resonance" || ui.skin === "default") {
 	if (yw) { yw.classList.add("yg-scope", "yd-scope"); yw.dataset.yt = params.get("type") ?? "book"; yw.dataset.yp = params.get("yp") ?? "aura"; yw.dataset.ys = params.get("ys") ?? "colour"; }
 	attachFeel(app, { restAfter: () => 0 });
 }
+// ?native=N: a stand-in for Obsidian's Android bar with N buttons, and its +, both over the page (&own=1: Yarn has no hold on that +)
+const native = params.get("native");
+if (native) {
+	const n = Number(native), dark = document.body.classList.contains("theme-dark");
+	const icon = (d: string) => `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+	const add = (css: string, html: string) => {
+		const e = document.body.appendChild(document.createElement("div"));
+		e.style.cssText = "position:fixed;z-index:50;display:flex;align-items:center;" + css;
+		e.innerHTML = html;
+	};
+	const shapes = ["M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M5 8c5 0 9 4 9 12M8 4.5c6 1 10 6 10 13", "M19 12H5M12 5l-7 7 7 7", "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14M21 21l-5-5", "M5 5h14v14H5z", "M4 7h16M4 12h16M4 17h16"];
+	add(`left:16px;bottom:16px;height:64px;padding:0 8px;border-radius:32px;background:${dark ? "#2f2f2f" : "#fff"};color:${dark ? "#ddd" : "#333"};box-shadow:0 2px 8px #0003`, Array.from({ length: n }, (_, i) => `<span style="width:48px;display:grid;place-items:center">${icon(shapes[i % shapes.length])}</span>`).join(""));
+	add("right:16px;bottom:20px;width:56px;height:56px;justify-content:center;border-radius:17px;background:#8b5cf6;color:#fff;box-shadow:0 2px 8px #0003", icon("M12 5v14M5 12h14"));
+	weave.setBottomInset(80);
+	if (!params.get("own")) weave.setNativeFoot({ left: 32 + n * 48, right: 72, mid: 48 });
+}
 // Ctrl/Cmd+F finds a note, as the weave view's own shortcut does in Obsidian
 window.addEventListener("keydown", (e) => {
 	if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {

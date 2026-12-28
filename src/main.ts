@@ -29,6 +29,7 @@ import { Board, BoardHost, BoardLook, BoardState, NoteRef, NoteStyle, SearchTimi
 import { FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
 import { readSyncStatus, watchSyncStatus } from "./syncstatus";
+import { NativePlus } from "./nativeplus";
 import { FAB_PRESETS, colorById } from "./palette";
 import { buildPreview, isPlaceholderTitle } from "./preview";
 import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, liveSkin } from "./weave";
@@ -98,6 +99,8 @@ interface YarnSettings {
 	/** Lines of "tag = Display name". */
 	tagNames: string;
 	hideChrome: boolean;
+	/** Android: what Obsidian's own + does outside weaves: its whole menu, or a new note at once. */
+	nativePlus: "menu" | "note";
 	cardFont: "system" | "obsidian";
 	/** The look of the whole plugin: the board, its sheets and weaves. */
 	globalTheme: "basic" | "default" | "resonance";
@@ -147,6 +150,7 @@ const DEFAULTS: YarnSettings = {
 	fabColor: "",
 	tagNames: "",
 	hideChrome: false,
+	nativePlus: "menu",
 	cardFont: "system",
 	globalTheme: "basic",
 	defaultType: "book",
@@ -322,6 +326,7 @@ export default class YarnPlugin extends Plugin {
 			this.registerEvent(this.app.workspace.on("css-change", () => this.forEachView((v) => v.board?.restyle())));
 			this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.updateChrome()));
 			this.registerEvent(this.app.workspace.on("layout-change", () => this.updateChrome()));
+			this.nativePlus.attach();
 			if (Platform.isMobile) {
 				const showSync = () => this.forEachView((v) => v.board?.updateSync());
 				for (const ref of watchSyncStatus(this.app, showSync)) this.registerEvent(ref);
@@ -340,9 +345,20 @@ export default class YarnPlugin extends Plugin {
 
 	onunload(): void {
 		this.floating?.destroy();
+		this.nativePlus.detach();
 		this.reclaimTopSpace(null);
 		document.body.classList.remove(CHROME_CLASS, "yarn-system-font");
 	}
+
+	/** Obsidian's own + on Android: in a weave it adds to the weave. */
+	nativePlus = new NativePlus(
+		this.app,
+		() => {
+			const weave = this.app.workspace.getActiveViewOfType(WeaveView)?.weave;
+			return weave ? weave.plusOptions().reverse() : this.settings.nativePlus === "note" ? "note" : null;
+		},
+		() => this.updateChrome(),
+	);
 
 	/** Hide Obsidian's header and bottom bar only while a Yarn board or a weave is the active tab. */
 	updateChrome(): void {
@@ -358,9 +374,11 @@ export default class YarnPlugin extends Plugin {
 		});
 		this.forEachWeave((v) => {
 			v.weave?.setBottomInset(this.bottomInset());
+			v.weave?.setNativeFoot(this.nativeFoot());
 			v.weave?.setFabLift(this.statusBarLift(v.contentEl));
 			v.weave?.syncFull();
 		});
+		this.nativePlus.refresh();
 		this.applyTheme();
 	}
 
@@ -518,13 +536,26 @@ export default class YarnPlugin extends Plugin {
 		return lines.join("\n");
 	}
 
+	private hasNativeBar(): boolean {
+		const body = document.body.classList;
+		return body.contains("is-phone") && body.contains("has-native-chrome") && !body.contains("has-native-bar");
+	}
+
+	/** Where Obsidian's native buttons stand at the foot of the page, once its + is in Yarn's hands (Android). */
+	private nativeFoot(): { left: number; right: number; mid: number } | null {
+		const n = this.nativePlus.buttons;
+		if (n === null || !this.hasNativeBar()) return null;
+		// Drawn 16px in from the sides: buttons of 48px in a bar with 8px at either end, and a + of 56px.
+		const bar = parseFloat(getComputedStyle(document.body).getPropertyValue("--navbar-height")) || 64;
+		return { left: n ? 16 + 8 + n * 48 + 8 : 0, right: 16 + 56, mid: this.bottomInset() - bar / 2 };
+	}
+
 	/** Height of Obsidian's floating mobile bottom bar, if it is showing. */
 	bottomInset(): number {
 		// Obsidian 1.16's native bar is drawn over the page, outside it: it can't be hidden or
 		// measured from here, so take its size from the variables Obsidian lays pages out with.
 		// (Callers add env(safe-area-inset-bottom) themselves.)
-		const body = document.body.classList;
-		if (body.contains("is-phone") && body.contains("has-native-chrome") && !body.contains("has-native-bar")) {
+		if (this.hasNativeBar()) {
 			const probe = document.body.createDiv();
 			probe.style.cssText =
 				"position:fixed;visibility:hidden;pointer-events:none;height:calc(var(--navbar-height, 64px) + var(--navbar-bottom-offset, 16px) - env(safe-area-inset-bottom, 0px));";
@@ -1686,6 +1717,21 @@ class YarnSettingTab extends PluginSettingTab {
 					this.plugin.updateChrome();
 				}),
 			);
+
+		if (this.plugin.nativePlus.buttons !== null)
+			new Setting(containerEl)
+				.setName("Obsidian's + button")
+				.setDesc("What it does everywhere in Obsidian on this kind of phone: open its menu (new note, base, canvas, capture), or make a new note straight away. In a weave it always offers the weave's own options.")
+				.addDropdown((d) =>
+					d
+						.addOptions({ menu: "Open the menu", note: "New note" })
+						.setValue(s.nativePlus)
+						.onChange(async (v) => {
+							s.nativePlus = v as YarnSettings["nativePlus"];
+							await save(false);
+							this.plugin.nativePlus.refresh();
+						}),
+				);
 
 		new Setting(containerEl)
 			.setName("Card font")
