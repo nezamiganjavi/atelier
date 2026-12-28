@@ -30,6 +30,7 @@ import { FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
 import { readSyncStatus, watchSyncStatus } from "./syncstatus";
 import { NativePlus } from "./nativeplus";
+import { FileListWeaves } from "./filelist";
 import { FreshNote } from "./freshnote";
 import { NoteSheet } from "./notesheet";
 import { FAB_PRESETS, colorById } from "./palette";
@@ -42,7 +43,12 @@ import { PAINTINGS, ofTheDay } from "./pictures";
 
 export const VIEW_TYPE = "yarn-view";
 export const WEAVE_VIEW = "yarn-weave";
-const WEAVE_ICON = "waypoints";
+const WEAVE_ICON = "yarn-weave";
+/** Basket weave. Drawn on Obsidian's 24 grid; the bars sit where a 16px icon has whole pixels. */
+const WEAVE_ICON_SVG =
+	'<g transform="scale(4.16667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
+	'<path d="M3 3.75h7.5M3 8.25h7.5"/><path d="M15.75 3v7.5M20.25 3v7.5"/>' +
+	'<path d="M3.75 13.5V21M8.25 13.5V21"/><path d="M13.5 15.75H21M13.5 20.25H21"/></g>';
 const COLOR_KEY = "card-color";
 const WALLPAPER_KEY = "card-wallpaper";
 const PINNED_KEY = "card-pinned";
@@ -52,24 +58,21 @@ const WEAVE_ID_KEY = "weave-id";
 const WEAVE_TAG_KEY = "weave-tag";
 const CHROME_CLASS = "yarn-chrome-hidden";
 const ICON = "yarn-ball";
-/** A little ball of yarn with a loose thread (drawn on Obsidian's 100×100 icon grid). */
+/** A little ball of yarn with a loose thread (drawn on a 24×24 grid, scaled up to Obsidian's 100×100). */
 const ICON_SVG =
-	'<g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">' +
-	'<circle cx="55" cy="45" r="34"/>' +
-	// three long wraps sweeping across the ball
-	'<path d="M33 19 Q 50 50 88 53"/><path d="M24 31 Q 42 60 84 63"/><path d="M21 44 Q 36 68 76 72"/>' +
-	// shorter wraps crossing behind them
-	'<path d="M57 11 Q 56 26 45 35"/><path d="M73 16 Q 70 33 55 43"/><path d="M84.5 28 Q 80 42 67 48.7"/>' +
-	// the loose end, curling away
-	'<path d="M27 65 C 15 65 9 74 12 81 C 15 88 24 88 36 88"/></g>';
-const NEEDLE = "yarn-needle";
-/** A sewing needle with a thread through its eye. */
-const NEEDLE_SVG =
-	'<g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">' +
-	// the needle: point at bottom left, long eye at top right
-	'<path d="M10 90 L 60 40"/><path d="M60 40 C 63 27 74 16 84 16 C 84 26 73 37 60 40 Z"/>' +
-	// the thread, out of the eye and trailing off below
-	'<path d="M76 24 C 94 34 96 56 80 62 C 66 67 62 78 70 90"/></g>';
+	'<g transform="scale(4.16667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+	// one thread: the lowest wrap turns up into the ball's right side, round the top and down the left, and runs off as the loose end
+	'<path d="M2.39 9.17A24.95 24.95 0 0 0 13.07 17.47A4.1 4.1 0 0 0 17.8 16.26A8.75 8.75 0 1 0 2.25 10.75A9.5 11 0 0 0 11.75 21.75H21.5"/>' +
+	// two more wraps, their left ends free so they don't clot at 14 to 16px
+	'<path d="M7.17 7.78A20.35 20.35 0 0 0 18.95 14.41"/><path d="M11.23 5.82A16.05 16.05 0 0 0 19.73 10.18"/></g>';
+const PULL_ICON = "yarn-pull-thread";
+/** A note whose own outline comes undone into a loose thread (24×24 grid, scaled up to Obsidian's 100×100). */
+const PULL_ICON_SVG =
+	'<g transform="scale(4.16667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+	// the outline: from its open right side, over the top, down the left, and off along the bottom as the thread
+	'<path d="M17 12V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4c4 0 3-4.5 6.5-4.5 3 0 3 3 6.5 3"/>' +
+	// two lines of text
+	'<path d="M7 8h6"/><path d="M7 12.5h3"/></g>';
 /** Google Keep colour names (as written by the Keep importer) → Yarn palette. */
 const KEEP_COLORS: Record<string, string> = {
 	red: "coral",
@@ -197,6 +200,7 @@ export default class YarnPlugin extends Plugin {
 
 		this.registerView(VIEW_TYPE, (leaf) => new YarnView(leaf, this));
 		addIcon(ICON, ICON_SVG);
+		addIcon(WEAVE_ICON, WEAVE_ICON_SVG);
 		this.addRibbonIcon(ICON, "Open Yarn", () => void this.activate(true));
 		// Every command has an icon: Obsidian's phone bar shows a question mark for one without.
 		this.addCommand({ id: "open", icon: ICON, name: "Open board", callback: () => void this.activate(true) });
@@ -213,11 +217,11 @@ export default class YarnPlugin extends Plugin {
 		this.addSettingTab(new YarnSettingTab(this.app, this));
 
 		// Pull thread: cut the selection out into a note of its own.
-		addIcon(NEEDLE, NEEDLE_SVG);
+		addIcon(PULL_ICON, PULL_ICON_SVG);
 		this.addCommand({
 			id: "pull-thread",
 			name: "Pull thread (move selection to a new note)",
-			icon: NEEDLE,
+			icon: PULL_ICON,
 			editorCheckCallback: (checking, editor, ctx) => {
 				if (!editor.getSelection().trim()) return false;
 				if (!checking) void this.pullThread(editor, ctx.file);
@@ -227,7 +231,7 @@ export default class YarnPlugin extends Plugin {
 		this.registerEvent(
 			this.app.workspace.on("editor-menu", (menu: Menu, editor: Editor, info) => {
 				if (!editor.getSelection().trim()) return;
-				menu.addItem((i) => i.setTitle("Pull thread").setIcon(NEEDLE).setSection("selection").onClick(() => void this.pullThread(editor, info.file)));
+				menu.addItem((i) => i.setTitle("Pull thread").setIcon(PULL_ICON).setSection("selection").onClick(() => void this.pullThread(editor, info.file)));
 			}),
 		);
 
@@ -329,6 +333,7 @@ export default class YarnPlugin extends Plugin {
 			this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.updateChrome()));
 			this.registerEvent(this.app.workspace.on("layout-change", () => this.updateChrome()));
 			this.nativePlus.attach();
+			new FileListWeaves(this, WEAVE_ICON, (f) => void this.openWeave(f)).attach();
 			if (Platform.isMobile) {
 				const showSync = () => this.forEachView((v) => v.board?.updateSync());
 				for (const ref of watchSyncStatus(this.app, showSync)) this.registerEvent(ref);
@@ -709,10 +714,8 @@ export default class YarnPlugin extends Plugin {
 	/** Open the weave of a note: on a phone in place of the note (Back returns to it), on desktop in a new tab. */
 	async openWeave(file: TFile): Promise<void> {
 		const ws = this.app.workspace;
-		let leaf: WorkspaceLeaf | null = null;
-		this.forEachWeave((v) => {
-			if (v.file === file) leaf = v.leaf;
-		});
+		// by its state, as a tab not shown since Obsidian started has no view yet
+		let leaf: WorkspaceLeaf | null = ws.getLeavesOfType(WEAVE_VIEW).find((l) => l.getViewState().state?.file === file.path) ?? null;
 		if (!leaf) {
 			leaf = Platform.isMobile ? ws.getLeaf(false) : ws.getLeaf("tab");
 			await leaf.setViewState({ type: WEAVE_VIEW, active: true, state: { file: file.path } });
