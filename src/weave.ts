@@ -37,6 +37,13 @@ export interface WeaveUi {
 	addHeading?: string;
 }
 
+/**
+ * The user is back from writing a new note, which has this link and name by now. If nothing was written, `discard`
+ * moves the note to the trash and saves the weave without it, as given. It resolves to how to bring the note back,
+ * with the weave to save, or to null if the note stays after all.
+ */
+export type Written = (link: string, name: string, discard?: (model: WeaveModel) => Promise<((model: WeaveModel) => Promise<void>) | null>) => Promise<void>;
+
 export interface WeaveHost {
 	/** Name shown in the header (the note the weave lives in). */
 	title: string;
@@ -64,8 +71,10 @@ export interface WeaveHost {
 	/**
 	 * Optional: make a new note the way the app makes one, link it in the weave's note, and save the weave as
 	 * `place` returns it for that link, in one write. Resolves to that weave, or null if no note was made.
+	 * The note opens to be written in; `written` is called when the user is
+	 * back from it in this weave.
 	 */
-	addNote?(place: (link: string) => WeaveModel): Promise<WeaveModel | null>;
+	addNote?(place: (link: string) => WeaveModel, written: Written): Promise<WeaveModel | null>;
 	/**
 	 * Optional: let the user pick a note of the vault. Resolves to its link, and to the link the weave already
 	 * has for it (one of `have`) when it is in the weave, or to null if nothing was picked.
@@ -396,6 +405,7 @@ export class Weave {
 	private centreRo: ResizeObserver | null = null;
 	private sortedEl!: HTMLElement;
 	private narrow = false;
+	private nativeFoot: { left: number; right: number; mid: number } | null = null;
 	private sizeRo: ResizeObserver | null = null;
 	/** Narrow view, basket on the right: the button that stands in for it, and whether the basket is open. Always closed at first. */
 	private basketBtn!: HTMLButtonElement;
@@ -535,12 +545,33 @@ export class Weave {
 		this.root.style.setProperty("--yw-fab-lift", px + "px");
 	}
 
+	/**
+	 * The phone app's own buttons stand over the foot of the view, and its + holds this weave's options (see
+	 * `plusOptions`): how far they reach in from the left and the right, and how high their middle is. null: no such
+	 * buttons, and the weave shows its own +.
+	 */
+	setNativeFoot(foot: { left: number; right: number; mid: number } | null): void {
+		if (JSON.stringify(foot) === JSON.stringify(this.nativeFoot)) return;
+		this.nativeFoot = foot;
+		if (foot) this.showPlus(false);
+		this.syncFoot();
+		this.syncLine();
+	}
+	/** The timeline goes between the app's buttons if there is room, and above them otherwise. */
+	private syncFoot(): void {
+		const { root, nativeFoot: f } = this;
+		if (!f) return void delete root.dataset.foot;
+		root.dataset.foot = (root.clientWidth || window.innerWidth) - f.left - f.right >= 150 ? "between" : "above";
+		for (const k of ["left", "right", "mid"] as const) root.style.setProperty("--foot-" + k, f[k] + "px");
+	}
+
 	private isNarrow(): boolean {
 		// a view in a background tab has no size yet: go by the window, and by the view once it shows
 		return (this.root.clientWidth || window.innerWidth) < NARROW;
 	}
 	private onSize(): void {
 		if (!this.root.clientWidth || this.busy) return;
+		this.syncFoot();
 		const narrow = this.isNarrow();
 		if (narrow === this.narrow) return;
 		this.narrow = narrow;
@@ -1054,26 +1085,32 @@ export class Weave {
 		return open ?? folded;
 	}
 
-	/** The + unfolds into its options, the most used nearest to it. */
+	/** What the + offers, the most used last. `icon` is the Lucide name of the picture in `path`. */
+	plusOptions(): Array<{ title: string; hint: string; icon: string; path: string[]; run(): void }> {
+		const { addNote, pickTagged, pickNote, linkNotes, stamp, setOwn } = this.host;
+		const all = [];
+		if (pickTagged && linkNotes && stamp && setOwn) all.push({ title: "From a tag", hint: "Add notes with a tag that this weave has not had yet", icon: "lucide-tag", path: TAG, run: () => void this.addTagged() });
+		if (pickNote && linkNotes) all.push({ title: "Existing note", hint: "Add a note from your vault to the thread", icon: "lucide-file-search", path: FILE_FIND, run: () => void this.addExisting() });
+		if (addNote) all.push({ title: "New note", hint: "Write a note; it goes in Loose", icon: "lucide-square-pen", path: PEN, run: () => void this.addNote() });
+		return all;
+	}
+	/** The + unfolds into its options. */
 	private buildPlus(wrap: HTMLElement, fab: HTMLButtonElement): void {
 		const scrim = el("div", "plus-scrim", wrap);
 		const menu = (this.plusMenu = el("div", "plus-menu", wrap));
 		menu.setAttribute("role", "menu");
 		menu.setAttribute("aria-label", "Add to the weave");
-		const option = (label: string, hint: string, icon: SVGSVGElement, run: () => void) => {
+		for (const { title, hint, path, run } of this.plusOptions()) {
 			const b = el("button", "plus-item", menu);
 			b.setAttribute("role", "menuitem");
 			b.title = hint;
-			b.append(icon);
-			el("span", "", b, label);
+			b.append(lineIcon(path));
+			el("span", "", b, title);
 			b.addEventListener("click", () => {
 				this.showPlus(false);
 				run();
 			});
-		};
-		if (this.host.pickTagged && this.host.linkNotes && this.host.stamp && this.host.setOwn) option("From a tag", "Add notes with a tag that this weave has not had yet", lineIcon(TAG), () => void this.addTagged());
-		if (this.host.pickNote && this.host.linkNotes) option("Existing note", "Add a note from your vault to the thread", lineIcon(FILE_FIND), () => void this.addExisting());
-		option("New note", "Make a note and add it to the thread", lineIcon(PEN), () => void this.addNote());
+		}
 		// unfold from the button up
 		Array.from(menu.children).reverse().forEach((b, i) => (b as HTMLElement).style.setProperty("--i", String(i)));
 		menu.addEventListener("keydown", (e) => {
@@ -1121,23 +1158,55 @@ export class Weave {
 		this.toast(name ? `${what} added to “${name}”` : `${what} added to the basket`);
 	}
 
-	/** A new note, made as the app makes new notes, linked in the weave's note and put on the thread of the scene in view. */
+	/** A new note, made as the app makes new notes, linked in the weave's note and put first in Loose of the scene in view (in the basket when there is none). The view stays where it is. */
 	private async addNote(): Promise<void> {
 		if (!this.host.addNote || this.busy) return;
 		const scene = this.sceneInView()?.id;
-		let id = "";
+		const item = newItem("");
 		const made = await this.host
-			.addNote((link) => {
-				const w = this.withNote(link, scene);
-				id = w.id;
-				return w.model;
-			})
+			.addNote(
+				(link) => {
+					const model = clone(this.state), sc = model.scenes.find((x) => x.id === scene);
+					item.link = link;
+					(sc ? sc.loose : model.basket).unshift(item);
+					return model;
+				},
+				async (link, name, discard) => {
+					// by then it may have its own title, and may have been moved or taken out
+					const all = allItems(this.state), now = all.find((x) => x.id === item.id) ?? all.find((x) => x.link === link);
+					if (!now) return;
+					const sc = this.state.scenes.find((x) => x.loose.includes(now));
+					if (discard && !this.busy && (sc ? sc.loose : this.state.basket)[0] === now && all.filter((x) => x.link === link).length === 1) {
+						const kept = this.state, without = clone(kept);
+						(sc ? without.scenes[kept.scenes.indexOf(sc)].loose : without.basket).shift();
+						const back = await discard(without).catch(() => null);
+						if (back) {
+							this.state = without;
+							this.redraw();
+							return this.toast(`Nothing written: “${name}” is in the trash`, {
+								label: "Keep it",
+								run: async () => {
+									if (this.busy) return;
+									const model = clone(this.state), to = model.scenes.find((x) => x.id === sc?.id);
+									(to ? to.loose : model.basket).unshift(now);
+									await back(model).then(
+										() => {
+											this.state = model;
+											this.redraw();
+										},
+										() => this.toast("Couldn't bring that note back. It is still in the trash"),
+									);
+								},
+							});
+						}
+					}
+					this.toast(sc ? `Added to Loose in “${sc.name}”` : `“${name}” added to the weave`, { label: "Show", run: () => this.goTo((allItems(this.state).find((x) => x.link === link) ?? now).id) });
+				},
+			)
 			.catch(() => null);
 		if (!made) return this.toast("Couldn't make a new note");
 		this.state = made;
 		this.redraw();
-		this.goTo(id);
-		this.addedTo(scene, "New note");
 	}
 
 	/** A note the vault already has, picked by the user, put in the same place. One that is in the weave already is shown instead. */
@@ -1572,7 +1641,8 @@ export class Weave {
 			}
 		}
 		// lit by the browser as rows come and go, so scrolling measures nothing
-		const covered = narrow ? 76 + (parseFloat(this.root.style.getPropertyValue("--yw-inset")) || 0) : 16;
+		const inset = parseFloat(this.root.style.getPropertyValue("--yw-inset")) || 0;
+		const covered = !narrow ? 16 : this.root.dataset.foot === "between" ? inset : 76 + inset;
 		this.lineIo = new IntersectionObserver((entries) => {
 			for (const e of entries) {
 				const row = e.target as HTMLElement;
@@ -1622,7 +1692,9 @@ export class Weave {
 			b.setAttribute("aria-haspopup", "menu");
 			const top = el("span", "stop-top", b);
 			el("span", "stop-name", top, now.name);
-			el("span", "stop-n", top, `${at + 1} of ${state.scenes.length}`);
+			const n = el("span", "stop-n", top, String(at + 1));
+			el("span", "stop-of", n);
+			n.append(String(state.scenes.length));
 			this.dashes(b, now);
 			// what is on screen of it already (the observer only reports changes)
 			this.board.querySelectorAll<HTMLElement>(Q(".row.seen")).forEach((r) => this.marks.get(r.dataset.beat || "")?.classList.add(K("lit")));
@@ -2886,10 +2958,18 @@ export class Weave {
 
 	// ---------- other controls ----------
 
-	private toast(msg: string): void {
+	private toast(msg: string, action?: { label: string; run: () => unknown }): void {
 		this.root.querySelectorAll(Q(".toast")).forEach((t) => t.remove());
-		const t = el("div", "toast", this.root, msg);
-		window.setTimeout(() => t.remove(), 2200);
+		const t = el("div", "toast", this.root);
+		el("span", "", t, msg);
+		if (action) {
+			t.classList.add(K("has-act"));
+			el("button", "toast-act", t, action.label).addEventListener("click", () => {
+				t.remove();
+				action.run();
+			});
+		}
+		window.setTimeout(() => t.remove(), action ? 5000 : 2200);
 	}
 
 	private onClick(e: MouseEvent): void {

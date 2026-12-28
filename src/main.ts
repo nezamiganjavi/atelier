@@ -29,9 +29,12 @@ import { Board, BoardHost, BoardLook, BoardState, NoteRef, NoteStyle, SearchTimi
 import { FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
 import { readSyncStatus, watchSyncStatus } from "./syncstatus";
+import { NativePlus } from "./nativeplus";
+import { FreshNote } from "./freshnote";
+import { NoteSheet } from "./notesheet";
 import { FAB_PRESETS, colorById } from "./palette";
 import { buildPreview, isPlaceholderTitle } from "./preview";
-import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, liveSkin } from "./weave";
+import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, Written, liveSkin } from "./weave";
 import { attachFeel, openFrom } from "./feel";
 import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
 import { NotePicker, TaggedPicker } from "./pickers";
@@ -98,6 +101,8 @@ interface YarnSettings {
 	/** Lines of "tag = Display name". */
 	tagNames: string;
 	hideChrome: boolean;
+	/** Android: what Obsidian's own + does outside weaves: its whole menu, or a new note at once. */
+	nativePlus: "menu" | "note";
 	cardFont: "system" | "obsidian";
 	/** The look of the whole plugin: the board, its sheets and weaves. */
 	globalTheme: "basic" | "default" | "resonance";
@@ -147,6 +152,7 @@ const DEFAULTS: YarnSettings = {
 	fabColor: "",
 	tagNames: "",
 	hideChrome: false,
+	nativePlus: "menu",
 	cardFont: "system",
 	globalTheme: "basic",
 	defaultType: "book",
@@ -322,6 +328,7 @@ export default class YarnPlugin extends Plugin {
 			this.registerEvent(this.app.workspace.on("css-change", () => this.forEachView((v) => v.board?.restyle())));
 			this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.updateChrome()));
 			this.registerEvent(this.app.workspace.on("layout-change", () => this.updateChrome()));
+			this.nativePlus.attach();
 			if (Platform.isMobile) {
 				const showSync = () => this.forEachView((v) => v.board?.updateSync());
 				for (const ref of watchSyncStatus(this.app, showSync)) this.registerEvent(ref);
@@ -340,14 +347,33 @@ export default class YarnPlugin extends Plugin {
 
 	onunload(): void {
 		this.floating?.destroy();
+		this.forEachWeave((v) => v.sheet?.close());
+		this.nativePlus.detach();
 		this.reclaimTopSpace(null);
 		document.body.classList.remove(CHROME_CLASS, "yarn-system-font");
+	}
+
+	/** Obsidian's own + on Android: in a weave it adds to the weave. */
+	nativePlus = new NativePlus(
+		this.app,
+		() => {
+			const weave = this.activeWeave()?.weave;
+			return weave ? weave.plusOptions().reverse() : this.settings.nativePlus === "note" ? "note" : null;
+		},
+		() => this.updateChrome(),
+	);
+
+	/** The weave in use, also while a new note is being written over it. */
+	private activeWeave(): WeaveView | null {
+		let under: WeaveView | null = null;
+		this.forEachWeave((v) => v.sheet && (under = v));
+		return under ?? this.app.workspace.getActiveViewOfType(WeaveView);
 	}
 
 	/** Hide Obsidian's header and bottom bar only while a Yarn board or a weave is the active tab. */
 	updateChrome(): void {
 		const ws = this.app.workspace;
-		const active = ws.getActiveViewOfType(YarnView) ?? ws.getActiveViewOfType(WeaveView);
+		const active = ws.getActiveViewOfType(YarnView) ?? this.activeWeave();
 		const hide = !!active && this.settings.hideChrome;
 		document.body.classList.toggle(CHROME_CLASS, hide);
 		document.body.classList.toggle("yarn-system-font", this.settings.cardFont === "system");
@@ -358,9 +384,11 @@ export default class YarnPlugin extends Plugin {
 		});
 		this.forEachWeave((v) => {
 			v.weave?.setBottomInset(this.bottomInset());
+			v.weave?.setNativeFoot(this.nativeFoot());
 			v.weave?.setFabLift(this.statusBarLift(v.contentEl));
 			v.weave?.syncFull();
 		});
+		this.nativePlus.refresh();
 		this.applyTheme();
 	}
 
@@ -518,13 +546,26 @@ export default class YarnPlugin extends Plugin {
 		return lines.join("\n");
 	}
 
+	private hasNativeBar(): boolean {
+		const body = document.body.classList;
+		return body.contains("is-phone") && body.contains("has-native-chrome") && !body.contains("has-native-bar");
+	}
+
+	/** Where Obsidian's native buttons stand at the foot of the page, once its + is in Yarn's hands (Android). */
+	private nativeFoot(): { left: number; right: number; mid: number } | null {
+		const n = this.nativePlus.buttons;
+		if (n === null || !this.hasNativeBar()) return null;
+		// Drawn 16px in from the sides: buttons of 48px in a bar with 8px at either end, and a + of 56px.
+		const bar = parseFloat(getComputedStyle(document.body).getPropertyValue("--navbar-height")) || 64;
+		return { left: n ? 16 + 8 + n * 48 + 8 : 0, right: 16 + 56, mid: this.bottomInset() - bar / 2 };
+	}
+
 	/** Height of Obsidian's floating mobile bottom bar, if it is showing. */
 	bottomInset(): number {
 		// Obsidian 1.16's native bar is drawn over the page, outside it: it can't be hidden or
 		// measured from here, so take its size from the variables Obsidian lays pages out with.
 		// (Callers add env(safe-area-inset-bottom) themselves.)
-		const body = document.body.classList;
-		if (body.contains("is-phone") && body.contains("has-native-chrome") && !body.contains("has-native-bar")) {
+		if (this.hasNativeBar()) {
 			const probe = document.body.createDiv();
 			probe.style.cssText =
 				"position:fixed;visibility:hidden;pointer-events:none;height:calc(var(--navbar-height, 64px) + var(--navbar-bottom-offset, 16px) - env(safe-area-inset-bottom, 0px));";
@@ -982,9 +1023,19 @@ export default class YarnPlugin extends Plugin {
 		return made instanceof TFile ? made : null;
 	}
 
+	/** An "Untitled" note, made as Obsidian's own New note makes it: in its folder and with its template, if one is set (1.16). */
+	async makeNote(source?: string): Promise<TFile> {
+		const from = source ?? this.app.workspace.getActiveFile()?.path ?? "";
+		const manager = this.app.fileManager as unknown as { createNewNote?(o: { sourcePath: string }): Promise<unknown> };
+		if (typeof manager.createNewNote === "function") {
+			const made = await manager.createNewNote({ sourcePath: from });
+			if (made instanceof TFile) return made;
+		}
+		return this.app.vault.create(this.untitledPath(from).path, "");
+	}
+
 	async createNote(leaf?: WorkspaceLeaf): Promise<void> {
-		const { path } = this.untitledPath();
-		const file = await this.app.vault.create(path, "");
+		const file = await this.makeNote();
 		const target = leaf ?? this.app.workspace.getLeaf(false);
 		await target.openFile(file, { active: true, state: { mode: "source" } });
 		const view = target.view;
@@ -1154,6 +1205,8 @@ class WeaveView extends ItemView {
 	private saveTimer = 0;
 	private pendingModel: WeaveModel | null = null;
 	private reloadTimer = 0;
+	/** A new note being written over this weave. */
+	sheet: NoteSheet | null = null;
 
 	constructor(leaf: WorkspaceLeaf, plugin: YarnPlugin) {
 		super(leaf);
@@ -1189,6 +1242,7 @@ class WeaveView extends ItemView {
 		await super.setState(state, result);
 	}
 	async onClose(): Promise<void> {
+		this.sheet?.close();
 		await this.flush();
 		window.clearTimeout(this.reloadTimer);
 		this.weave?.destroy();
@@ -1282,7 +1336,7 @@ class WeaveView extends ItemView {
 						menu.showAtMouseEvent(e);
 					},
 			snip: (link, m) => this.snip(link, m),
-			addNote: (place) => this.addNote(place),
+			addNote: (place, written) => this.addNote(place, written),
 			pickNote: async (have) => {
 				const keyOf = p.weaveKey(file);
 				const here = new Map(have.map((l) => [keyOf(l), l]));
@@ -1378,28 +1432,77 @@ class WeaveView extends ItemView {
 	 * templates apply as they do to any new note), its link added to this note and the weave saved with it in
 	 * one write, then the note opened to write in.
 	 */
-	private async addNote(place: (link: string) => WeaveModel): Promise<WeaveModel | null> {
+	private async addNote(place: (link: string) => WeaveModel, written: Written): Promise<WeaveModel | null> {
 		const file = this.file;
 		if (!file) return null;
 		// this write carries the whole arrangement, so a save still waiting would only repeat it
 		window.clearTimeout(this.saveTimer);
 		this.pendingModel = null;
-		const made = await this.app.vault.create(this.plugin.untitledPath(file.path).path, "");
-		let model: WeaveModel | null = null;
+		const p = this.plugin, made = await p.makeNote(file.path);
+		const fresh = await FreshNote.of(this.app, made);
+		let model: WeaveModel | null = null, before = "", after = "";
 		await this.app.vault.process(file, (text) => {
+			before = text;
 			const link = this.app.metadataCache.fileToLinktext(made, file.path, true);
 			model = place(link);
 			const body = serializeWeave(model);
 			this.lastBody = body;
-			return replaceBlock(addLink(text, link, this.plugin.settings.weave.addHeading ?? ""), body);
+			return (after = replaceBlock(addLink(text, link, this.plugin.settings.weave.addHeading ?? ""), body));
 		});
-		// opened once the weave has taken the new arrangement (on a phone the note takes the weave's place)
+		// opened once the weave has taken the new arrangement: over it, or else in a tab (on a phone, in its place)
 		window.setTimeout(async () => {
+			const under = this.contentEl.querySelector<HTMLElement>(".yw-root");
+			this.sheet?.close();
+			this.sheet = under && (await NoteSheet.open(this.app.workspace, this.leaf, under, made, async (untouched) => {
+				this.sheet = null;
+				this.plugin.updateChrome();
+				// time for a late write, by a template or Sync, to show itself
+				if (untouched) await sleep(1500);
+				if (!this.weave || this.file !== file) return fresh.forget();
+				const keyOf = p.weaveKey(file), key = made.path;
+				const link = allItems(this.weave.model).find((x) => keyOf(x.link) === key)?.link ?? this.app.metadataCache.fileToLinktext(made, file.path, true);
+				const empty = untouched && !this.sheet && !extractLinks(before).some((l) => keyOf(l.link) === key) && (await fresh.canGo(file));
+				await written(link, made.basename, empty ? (m) => this.discard(fresh, link, before, after, m) : undefined);
+				fresh.forget();
+			}));
+			if (this.sheet) return this.plugin.updateChrome();
+			fresh.forget();
 			const leaf = this.app.workspace.getLeaf(!Platform.isMobile);
 			await leaf.openFile(made, { active: true, state: { mode: "source" } });
 			if (leaf.view instanceof MarkdownView) leaf.view.editor.focus();
 		}, 0);
 		return model;
+	}
+
+	/**
+	 * Take a new note that nothing was written in out of this note again, leaving it as it was `before` apart from the
+	 * weave, now `model`; then move the note to the trash. Only if this note is still exactly as adding the link left
+	 * it (`after`). Resolves to how to bring the note back, or to null if nothing was removed.
+	 */
+	private async discard(fresh: FreshNote, link: string, before: string, after: string, model: WeaveModel): Promise<((m: WeaveModel) => Promise<void>) | null> {
+		const file = this.file;
+		if (!file || this.pendingModel || this.weave?.busy) return null;
+		const body = serializeWeave(model);
+		const cut = replaceBlock(before, body);
+		let done = false;
+		await this.app.vault.process(file, (now) => ((done = now === after) ? cut : now));
+		if (!done) return null;
+		const was = this.lastBody;
+		this.lastBody = body;
+		if (!(await fresh.trash(file))) {
+			this.lastBody = was;
+			await this.app.vault.process(file, (now) => (now === cut ? after : addLink(now, link, this.plugin.settings.weave.addHeading ?? "")));
+			return null;
+		}
+		return async (m) => {
+			if (this.file !== file) return;
+			await fresh.restore();
+			window.clearTimeout(this.saveTimer);
+			this.pendingModel = null;
+			const back = serializeWeave(m);
+			await this.app.vault.process(file, (now) => replaceBlock(addLink(now, link, this.plugin.settings.weave.addHeading ?? ""), back));
+			this.lastBody = back;
+		};
 	}
 
 	/** Link notes the vault already has in this note and write the weave with them, in one go. Returns how to undo that. */
@@ -1686,6 +1789,21 @@ class YarnSettingTab extends PluginSettingTab {
 					this.plugin.updateChrome();
 				}),
 			);
+
+		if (this.plugin.nativePlus.buttons !== null)
+			new Setting(containerEl)
+				.setName("Obsidian's + button")
+				.setDesc("What it does everywhere in Obsidian on this kind of phone: open its menu (new note, base, canvas, capture), or make a new note straight away. In a weave it always offers the weave's own options.")
+				.addDropdown((d) =>
+					d
+						.addOptions({ menu: "Open the menu", note: "New note" })
+						.setValue(s.nativePlus)
+						.onChange(async (v) => {
+							s.nativePlus = v as YarnSettings["nativePlus"];
+							await save(false);
+							this.plugin.nativePlus.refresh();
+						}),
+				);
 
 		new Setting(containerEl)
 			.setName("Card font")
