@@ -888,15 +888,15 @@ export class Board {
 
 	/**
 	 * Choose the big notes among shown[from, to): long writing goes wide, over two columns, and a note with a
-	 * picture goes tall. Where there is no picture about, the next longest writing goes tall instead. A note is
-	 * chosen if no other near it in the list has more of what it takes, so there is about one of each to a screen,
-	 * it doesn't matter where on the board it lands, and new notes at the top change nothing further down.
+	 * picture goes tall. Where there is no picture about, the next longest writing goes tall instead. They are
+	 * chosen from what is shown, so anew for every search, and at a steady distance in the list, so that every
+	 * screen has some. New notes at the top change little further down.
 	 */
 	private async markBig(from: number, to: number): Promise<void> {
 		if (!this.host.look?.panel || this.colCount < 2) return this.shapes.clear();
-		const reach = Math.min(12, Math.max(9, this.colCount * 2));
-		/** This many ordinary notes at least between two big ones, so that they don't end up side by side. */
-		const apart = Math.max(3, Math.round(this.colCount * 0.75));
+		const cols = this.colCount;
+		/** The least steps in the list between two big notes: of the same kind, and of any kind. */
+		const [reach, apart] = cols >= 7 ? [10, 5] : [12, Math.max(3, cols)];
 		const first = Math.max(this.pinnedCount, from - 5 * reach);
 		const near = this.shown.slice(first, to + 5 * reach);
 		const picture: boolean[] = [];
@@ -907,21 +907,17 @@ export class Board {
 			const list = p.lines.filter((l) => l.kind === "task" || l.kind === "bullet").length;
 			return !off && !picture[i] && p.length >= BIG_TEXT && list * 2 < p.lines.length && !isPlaceholderTitle(n.title) ? p.length : 0;
 		}));
-		const most = (w: number[], at: number) => {
-			if (!w[at]) return false;
-			for (let j = Math.max(0, at - reach); j <= at + reach && j < w.length; j++) if (w[j] > w[at] || (w[j] === w[at] && j < at)) return false;
-			return true;
-		};
-		const wide = writing.map((_, i) => most(writing, i));
-		near.forEach((n, i) => !picture[i] && this.styleOf(n.id).big && (wide[i] = true));
-		const clear = (big: boolean[], at: number) => !big.slice(Math.max(0, at - apart), at + apart + 1).some(Boolean);
-		const height = writing.map((w, i) => (!clear(wide, i) ? 0 : picture[i] ? 1e6 : w));
-		const tall = height.map((_, i) => !wide[i] && most(height, i));
-		// a wide window shows more notes at once, and has room for one more: the next longest writing
-		if (this.colCount >= 7) {
-			const rest = writing.map((w, i) => (clear(wide, i) && clear(tall, i) ? w : 0));
-			rest.forEach((_, i) => most(rest, i) && (wide[i] = true));
-		}
+		const wide = near.map((n, i) => !picture[i] && !!this.styleOf(n.id).big), tall = near.map(() => false);
+		const taken = (big: boolean[], at: number, by: number) => big.slice(Math.max(0, at - by + 1), at + by).some(Boolean);
+		// the most first, then the next that is far enough from those, until no stretch of the list is without
+		const choose = (big: boolean[], much: number[]) =>
+			much
+				.map((w, i) => ({ w, i, id: near[i].id }))
+				.filter((x) => x.w > 0)
+				.sort((a, b) => b.w - a.w || (a.id < b.id ? -1 : 1))
+				.forEach(({ i }) => !taken(big, i, reach) && !taken(wide, i, apart) && !taken(tall, i, apart) && (big[i] = true));
+		choose(wide, writing);
+		choose(tall, writing.map((w, i) => (picture[i] ? 1e6 : w)));
 		for (let i = from; i < to && i < this.shown.length; i++) {
 			const { id } = this.shown[i];
 			const at = i - first;
