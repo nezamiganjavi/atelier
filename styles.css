@@ -1412,7 +1412,7 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 /* in Obsidian's file list. The ::before is the part to press: the whole end of the row (which is what it is positioned in) */
 .yarn-weave-mark { flex: none; align-self: center; display: flex; margin-block: -4px; margin-inline-start: auto; padding-inline: var(--size-4-2) var(--size-4-1); color: var(--nav-tag-color); cursor: pointer; }
 .yarn-weave-mark::before { content: ""; position: absolute; inset-block: 0; inset-inline-end: 0; width: 36px; }
-.yarn-weave-mark svg { width: 15px; height: 15px; }
+.yarn-weave-mark svg { width: 16px; height: 16px; }
 .is-mobile .yarn-weave-mark::before { width: 56px; }
 .is-mobile .yarn-weave-mark svg { width: 20px; height: 20px; }
 @media (hover: hover) { .yarn-weave-mark:hover { color: var(--interactive-accent); } }

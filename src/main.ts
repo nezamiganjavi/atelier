@@ -43,7 +43,12 @@ import { PAINTINGS, ofTheDay } from "./pictures";
 
 export const VIEW_TYPE = "yarn-view";
 export const WEAVE_VIEW = "yarn-weave";
-const WEAVE_ICON = "waypoints";
+const WEAVE_ICON = "yarn-weave";
+/** Basket weave. Drawn on Obsidian's 24 grid; the bars sit where a 16px icon has whole pixels. */
+const WEAVE_ICON_SVG =
+	'<g transform="scale(4.16667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
+	'<path d="M3 3.75h7.5M3 8.25h7.5"/><path d="M15.75 3v7.5M20.25 3v7.5"/>' +
+	'<path d="M3.75 13.5V21M8.25 13.5V21"/><path d="M13.5 15.75H21M13.5 20.25H21"/></g>';
 const COLOR_KEY = "card-color";
 const WALLPAPER_KEY = "card-wallpaper";
 const PINNED_KEY = "card-pinned";
@@ -198,6 +203,7 @@ export default class YarnPlugin extends Plugin {
 
 		this.registerView(VIEW_TYPE, (leaf) => new YarnView(leaf, this));
 		addIcon(ICON, ICON_SVG);
+		addIcon(WEAVE_ICON, WEAVE_ICON_SVG);
 		this.addRibbonIcon(ICON, "Open Yarn", () => void this.activate(true));
 		// Every command has an icon: Obsidian's phone bar shows a question mark for one without.
 		this.addCommand({ id: "open", icon: ICON, name: "Open board", callback: () => void this.activate(true) });
