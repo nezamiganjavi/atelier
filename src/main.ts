@@ -30,10 +30,11 @@ import { FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
 import { readSyncStatus, watchSyncStatus } from "./syncstatus";
 import { NativePlus } from "./nativeplus";
+import { FreshNote } from "./freshnote";
 import { NoteSheet } from "./notesheet";
 import { FAB_PRESETS, colorById } from "./palette";
 import { buildPreview, isPlaceholderTitle } from "./preview";
-import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, liveSkin } from "./weave";
+import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, Written, liveSkin } from "./weave";
 import { attachFeel, openFrom } from "./feel";
 import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
 import { NotePicker, TaggedPicker } from "./pickers";
@@ -1431,37 +1432,77 @@ class WeaveView extends ItemView {
 	 * templates apply as they do to any new note), its link added to this note and the weave saved with it in
 	 * one write, then the note opened to write in.
 	 */
-	private async addNote(place: (link: string) => WeaveModel, written: (link: string, name: string) => void): Promise<WeaveModel | null> {
+	private async addNote(place: (link: string) => WeaveModel, written: Written): Promise<WeaveModel | null> {
 		const file = this.file;
 		if (!file) return null;
 		// this write carries the whole arrangement, so a save still waiting would only repeat it
 		window.clearTimeout(this.saveTimer);
 		this.pendingModel = null;
 		const p = this.plugin, made = await p.makeNote(file.path);
-		let model: WeaveModel | null = null;
+		const fresh = await FreshNote.of(this.app, made);
+		let model: WeaveModel | null = null, before = "", after = "";
 		await this.app.vault.process(file, (text) => {
+			before = text;
 			const link = this.app.metadataCache.fileToLinktext(made, file.path, true);
 			model = place(link);
 			const body = serializeWeave(model);
 			this.lastBody = body;
-			return replaceBlock(addLink(text, link, this.plugin.settings.weave.addHeading ?? ""), body);
+			return (after = replaceBlock(addLink(text, link, this.plugin.settings.weave.addHeading ?? ""), body));
 		});
 		// opened once the weave has taken the new arrangement: over it, or else in a tab (on a phone, in its place)
 		window.setTimeout(async () => {
 			const under = this.contentEl.querySelector<HTMLElement>(".yw-root");
 			this.sheet?.close();
-			this.sheet = under && (await NoteSheet.open(this.app.workspace, this.leaf, under, made, () => {
+			this.sheet = under && (await NoteSheet.open(this.app.workspace, this.leaf, under, made, async (untouched) => {
 				this.sheet = null;
-				const keyOf = p.weaveKey(file), key = made.path;
-				if (this.weave) written(allItems(this.weave.model).find((x) => keyOf(x.link) === key)?.link ?? this.app.metadataCache.fileToLinktext(made, file.path, true), made.basename);
 				this.plugin.updateChrome();
+				// time for a late write, by a template or Sync, to show itself
+				if (untouched) await sleep(1500);
+				if (!this.weave || this.file !== file) return fresh.forget();
+				const keyOf = p.weaveKey(file), key = made.path;
+				const link = allItems(this.weave.model).find((x) => keyOf(x.link) === key)?.link ?? this.app.metadataCache.fileToLinktext(made, file.path, true);
+				const empty = untouched && !this.sheet && !extractLinks(before).some((l) => keyOf(l.link) === key) && (await fresh.canGo(file));
+				await written(link, made.basename, empty ? (m) => this.discard(fresh, link, before, after, m) : undefined);
+				fresh.forget();
 			}));
 			if (this.sheet) return this.plugin.updateChrome();
+			fresh.forget();
 			const leaf = this.app.workspace.getLeaf(!Platform.isMobile);
 			await leaf.openFile(made, { active: true, state: { mode: "source" } });
 			if (leaf.view instanceof MarkdownView) leaf.view.editor.focus();
 		}, 0);
 		return model;
+	}
+
+	/**
+	 * Take a new note that nothing was written in out of this note again, leaving it as it was `before` apart from the
+	 * weave, now `model`; then move the note to the trash. Only if this note is still exactly as adding the link left
+	 * it (`after`). Resolves to how to bring the note back, or to null if nothing was removed.
+	 */
+	private async discard(fresh: FreshNote, link: string, before: string, after: string, model: WeaveModel): Promise<((m: WeaveModel) => Promise<void>) | null> {
+		const file = this.file;
+		if (!file || this.pendingModel || this.weave?.busy) return null;
+		const body = serializeWeave(model);
+		const cut = replaceBlock(before, body);
+		let done = false;
+		await this.app.vault.process(file, (now) => ((done = now === after) ? cut : now));
+		if (!done) return null;
+		const was = this.lastBody;
+		this.lastBody = body;
+		if (!(await fresh.trash(file))) {
+			this.lastBody = was;
+			await this.app.vault.process(file, (now) => (now === cut ? after : addLink(now, link, this.plugin.settings.weave.addHeading ?? "")));
+			return null;
+		}
+		return async (m) => {
+			if (this.file !== file) return;
+			await fresh.restore();
+			window.clearTimeout(this.saveTimer);
+			this.pendingModel = null;
+			const back = serializeWeave(m);
+			await this.app.vault.process(file, (now) => replaceBlock(addLink(now, link, this.plugin.settings.weave.addHeading ?? ""), back));
+			this.lastBody = back;
+		};
 	}
 
 	/** Link notes the vault already has in this note and write the weave with them, in one go. Returns how to undo that. */

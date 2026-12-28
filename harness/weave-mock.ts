@@ -107,7 +107,7 @@ const host: WeaveHost = {
 		const m = place(name);
 		note = replaceBlock(addLink(note, name, params.get("heading") ?? ""), serializeWeave(m));
 		log("new note " + name);
-		window.setTimeout(() => written(name, name), 300);
+		window.setTimeout(() => void written(name, name), 300);
 		return m;
 	},
 	// ?pick=Name: the note the picker "chooses"

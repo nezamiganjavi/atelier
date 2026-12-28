@@ -37,6 +37,13 @@ export interface WeaveUi {
 	addHeading?: string;
 }
 
+/**
+ * The user is back from writing a new note, which has this link and name by now. If nothing was written, `discard`
+ * moves the note to the trash and saves the weave without it, as given. It resolves to how to bring the note back,
+ * with the weave to save, or to null if the note stays after all.
+ */
+export type Written = (link: string, name: string, discard?: (model: WeaveModel) => Promise<((model: WeaveModel) => Promise<void>) | null>) => Promise<void>;
+
 export interface WeaveHost {
 	/** Name shown in the header (the note the weave lives in). */
 	title: string;
@@ -65,9 +72,9 @@ export interface WeaveHost {
 	 * Optional: make a new note the way the app makes one, link it in the weave's note, and save the weave as
 	 * `place` returns it for that link, in one write. Resolves to that weave, or null if no note was made.
 	 * The note opens to be written in; `written` is called when the user is
-	 * back from it in this weave, with the link and the name the note has by then.
+	 * back from it in this weave.
 	 */
-	addNote?(place: (link: string) => WeaveModel, written: (link: string, name: string) => void): Promise<WeaveModel | null>;
+	addNote?(place: (link: string) => WeaveModel, written: Written): Promise<WeaveModel | null>;
 	/**
 	 * Optional: let the user pick a note of the vault. Resolves to its link, and to the link the weave already
 	 * has for it (one of `have`) when it is in the weave, or to null if nothing was picked.
@@ -1164,11 +1171,35 @@ export class Weave {
 					(sc ? sc.loose : model.basket).unshift(item);
 					return model;
 				},
-				(link, name) => {
+				async (link, name, discard) => {
 					// by then it may have its own title, and may have been moved or taken out
 					const all = allItems(this.state), now = all.find((x) => x.id === item.id) ?? all.find((x) => x.link === link);
 					if (!now) return;
 					const sc = this.state.scenes.find((x) => x.loose.includes(now));
+					if (discard && !this.busy && (sc ? sc.loose : this.state.basket)[0] === now && all.filter((x) => x.link === link).length === 1) {
+						const kept = this.state, without = clone(kept);
+						(sc ? without.scenes[kept.scenes.indexOf(sc)].loose : without.basket).shift();
+						const back = await discard(without).catch(() => null);
+						if (back) {
+							this.state = without;
+							this.redraw();
+							return this.toast(`Nothing written: “${name}” is in the trash`, {
+								label: "Keep it",
+								run: async () => {
+									if (this.busy) return;
+									const model = clone(this.state), to = model.scenes.find((x) => x.id === sc?.id);
+									(to ? to.loose : model.basket).unshift(now);
+									await back(model).then(
+										() => {
+											this.state = model;
+											this.redraw();
+										},
+										() => this.toast("Couldn't bring that note back. It is still in the trash"),
+									);
+								},
+							});
+						}
+					}
 					this.toast(sc ? `Added to Loose in “${sc.name}”` : `“${name}” added to the weave`, { label: "Show", run: () => this.goTo((allItems(this.state).find((x) => x.link === link) ?? now).id) });
 				},
 			)
@@ -2927,7 +2958,7 @@ export class Weave {
 
 	// ---------- other controls ----------
 
-	private toast(msg: string, action?: { label: string; run: () => void }): void {
+	private toast(msg: string, action?: { label: string; run: () => unknown }): void {
 		this.root.querySelectorAll(Q(".toast")).forEach((t) => t.remove());
 		const t = el("div", "toast", this.root);
 		el("span", "", t, msg);

@@ -13,16 +13,21 @@ export class NoteSheet {
 	private el: HTMLElement;
 	private split: WorkspaceSplit;
 	private leaf: WorkspaceLeaf;
+	/** Something was typed, pasted or dropped anywhere while it was open, or it has shown another note. */
+	private touched = false;
 	private detach: (() => void) | null = null;
 	private closed = false;
 	private off: Array<() => void> = [];
 
-	/** Opens the note, or resolves to null where a sheet can't be shown. `under` is what the sheet covers, in `home`. */
-	static async open(workspace: Workspace, home: WorkspaceLeaf, under: HTMLElement, file: TFile, onClose: () => void): Promise<NoteSheet | null> {
+	/**
+	 * Opens the note, or resolves to null where a sheet can't be shown. `under` is what the sheet covers, in `home`.
+	 * `onClose` hears whether the user just closed it without having entered anything.
+	 */
+	static async open(workspace: Workspace, home: WorkspaceLeaf, under: HTMLElement, file: TFile, onClose: (untouched: boolean) => void): Promise<NoteSheet | null> {
 		if (under.ownerDocument !== document) return null; // a window of its own
 		let sheet: NoteSheet | null = null;
 		try {
-			sheet = new NoteSheet(workspace, home, under, onClose);
+			sheet = new NoteSheet(workspace, home, under, file, onClose);
 			await sheet.leaf.openFile(file, { active: true, state: { mode: "source" } });
 			sheet.listen();
 			return sheet;
@@ -33,11 +38,11 @@ export class NoteSheet {
 		}
 	}
 
-	private constructor(private workspace: Workspace, readonly home: WorkspaceLeaf, private under: HTMLElement, private onClose: () => void) {
+	private constructor(private workspace: Workspace, readonly home: WorkspaceLeaf, private under: HTMLElement, private file: TFile, private onClose: (untouched: boolean) => void) {
 		const el = (this.el = document.createElement("div"));
 		el.className = "yarn-sheet-over";
 		const scrim = el.createDiv("yarn-sheet-over-scrim");
-		scrim.addEventListener("click", () => this.close());
+		scrim.addEventListener("click", () => this.done());
 		const card = el.createDiv("yarn-sheet-over-card");
 		card.setAttribute("role", "dialog");
 		card.setAttribute("aria-label", "New note");
@@ -48,7 +53,7 @@ export class NoteSheet {
 		const full = head.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Open as a full note" } });
 		setIcon(full, "lucide-maximize-2");
 		full.addEventListener("click", () => this.openFull());
-		head.createEl("button", { cls: "yarn-sheet-over-done", text: "Done" }).addEventListener("click", () => this.close());
+		head.createEl("button", { cls: "yarn-sheet-over-done", text: "Done" }).addEventListener("click", () => this.done());
 
 		// A split that hangs from the covered view's tab group without being one of its tabs. That makes its leaf one of
 		// the main area, as only those can be active, and keeps the group on screen on phones.
@@ -84,6 +89,7 @@ export class NoteSheet {
 
 		// While the keyboard is down Obsidian's native bar and + would lie on the sheet; with it up, its editing toolbar is wanted.
 		const cover = (yes: boolean) => {
+			this.el.classList.toggle("is-typing", !yes);
 			if (yes) this.el.dataset.coversNativeChrome = "true";
 			else delete this.el.dataset.coversNativeChrome;
 			redrawNativeButtons(this.workspace);
@@ -92,6 +98,14 @@ export class NoteSheet {
 		on(window, "keyboardWillShow", () => cover(false));
 		on(window, "keyboardWillHide", () => cover(true));
 
+		// Better one time too many than too few: this decides whether an empty note may go.
+		const touch = () => (this.touched = true);
+		for (const type of ["beforeinput", "input", "compositionstart", "paste", "cut", "drop"]) on(window, type, touch, true);
+		on(window, "keydown", (e) => ["Escape", "Shift", "Control", "Alt", "Meta"].includes((e as KeyboardEvent).key) || touch(), true);
+		on(window, "pointerdown", (e) => (e.target as Element | null)?.closest?.(".modal-container, .menu, .suggestion-container") && touch(), true); // answering a template's question, say
+		const opened = this.workspace.on("file-open", (f) => f !== this.file && touch());
+		this.off.push(() => this.workspace.offref(opened));
+
 		// Escape closes it, unless something in the editor takes it: a suggestion list, the find bar, Vim keys.
 		const vim = (this.workspace as unknown as { app: { vault: { getConfig?(k: string): unknown } } }).app.vault.getConfig?.("vimMode");
 		on(window, "keydown", (e) => {
@@ -99,7 +113,7 @@ export class NoteSheet {
 			if (document.querySelector(".suggestion-container, .modal-container, .menu, .yarn-sheet-over .document-search-container")) return;
 			e.preventDefault();
 			e.stopImmediatePropagation();
-			this.close();
+			this.done();
 		}, true);
 
 		// The phone's back button goes back in the open leaf: from the first note, that is back to the weave.
@@ -107,7 +121,7 @@ export class NoteSheet {
 		if (history?.back && Array.isArray(history.backHistory)) {
 			const back = history.back.bind(history);
 			history.backHistory = [{ title: "Weave", state: { type: "empty" }, eState: null }];
-			history.back = async () => ((history.backHistory?.length ?? 0) > 1 ? back() : void window.setTimeout(() => this.close())); // not at once: Obsidian still has its hands on the leaf
+			history.back = async () => ((history.backHistory?.length ?? 0) > 1 ? back() : void window.setTimeout(() => this.done())); // not at once: Obsidian still has its hands on the leaf
 		}
 
 		// Another tab was opened or picked, or the note was closed or deleted.
@@ -126,12 +140,18 @@ export class NoteSheet {
 		if (file) void this.workspace.getLeaf("tab").openFile(file, { active: true, state: { mode: "source" } });
 	}
 
+	/** The user is done writing. */
+	private done(): void {
+		const view = this.leaf.view;
+		this.close(this.home, !this.touched && view instanceof MarkdownView && view.file === this.file);
+	}
+
 	/** Close the sheet; Obsidian saves the note. The view underneath is active again, unless `next` is. */
-	close(next: WorkspaceLeaf = this.home): void {
+	close(next: WorkspaceLeaf = this.home, untouched = false): void {
 		if (this.closed) return;
 		this.remove();
 		if (this.workspace.getMostRecentLeaf() && next.parent) this.workspace.setActiveLeaf(next, { focus: false });
-		this.onClose();
+		this.onClose(untouched);
 	}
 
 	private remove(): void {

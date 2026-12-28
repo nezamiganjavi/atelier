@@ -2676,10 +2676,17 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 .yarn-sheet-over .inline-title { display: block; } /* the only place its name shows */
 @keyframes yarn-sheet-over-fade { from { opacity: 0; } }
 @keyframes yarn-sheet-over-in { from { opacity: 0; transform: translateY(24px); } }
-body.is-phone .yarn-sheet-over { align-items: flex-end; box-sizing: border-box; padding-top: var(--yarn-safe-top, 0px); }
-body.is-phone .yarn-sheet-over-card { width: 100%; height: calc(100% - 10px); border-top: 1px solid var(--background-modifier-border); border-radius: 20px 20px 0 0; }
+/* phone: it floats, clear of the status bar, the gesture bar, and the editing toolbar while the keyboard is up */
+body.is-phone .yarn-sheet-over { --sheet-gap: 14px; box-sizing: border-box; padding: calc(var(--sheet-gap) + var(--yarn-safe-top, 0px)) var(--sheet-gap) calc(var(--sheet-gap) + var(--safe-area-inset-bottom, 0px)); transition: padding-bottom 160ms ease; }
+body.is-phone .yarn-sheet-over.is-typing { padding-bottom: calc(var(--mobile-toolbar-height, 64px) + 8px); }
+body.is-phone .yarn-sheet-over .cm-scroller { scroll-padding-bottom: 28px; }
+body.is-phone .yarn-sheet-over-card { width: 100%; height: 100%; border-radius: 26px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .06), 0 4px 12px rgba(0, 0, 0, .22), 0 20px 56px rgba(0, 0, 0, .5); }
 body.is-phone .yarn-sheet-over-head button { min-width: 44px; height: 44px; }
-body.is-phone .yarn-sheet-over .workspace-leaf-content { --file-margins: 4px 20px; }
+body.is-phone .yarn-sheet-over-head { padding: 6px 6px 0; }
+body.is-phone .yarn-sheet-over-scrim { background: rgba(0, 0, 0, .28); }
+body.is-phone .yarn-sheet-over { --inline-title-size: 23px; }
+body.is-phone .yarn-sheet-over .workspace-leaf-content { --file-margins: 0 20px; }
+body.is-phone .yarn-sheet-over .cm-sizer, body.is-phone .yarn-sheet-over .markdown-preview-sizer { padding-top: 0; }
 @media (prefers-reduced-motion: reduce) { .yarn-sheet-over-scrim, .yarn-sheet-over-card { animation: none; } }
 
 /* ---------- picking a note of the vault for a weave ---------- */
