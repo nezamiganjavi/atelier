@@ -65,14 +65,14 @@ const ICON_SVG =
 	'<path d="M2.39 9.17A24.95 24.95 0 0 0 13.07 17.47A4.1 4.1 0 0 0 17.8 16.26A8.75 8.75 0 1 0 2.25 10.75A9.5 11 0 0 0 11.75 21.75H21.5"/>' +
 	// two more wraps, their left ends free so they don't clot at 14 to 16px
 	'<path d="M7.17 7.78A20.35 20.35 0 0 0 18.95 14.41"/><path d="M11.23 5.82A16.05 16.05 0 0 0 19.73 10.18"/></g>';
-const NEEDLE = "yarn-needle";
-/** A sewing needle with a thread through its eye. */
-const NEEDLE_SVG =
-	'<g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">' +
-	// the needle: point at bottom left, long eye at top right
-	'<path d="M10 90 L 60 40"/><path d="M60 40 C 63 27 74 16 84 16 C 84 26 73 37 60 40 Z"/>' +
-	// the thread, out of the eye and trailing off below
-	'<path d="M76 24 C 94 34 96 56 80 62 C 66 67 62 78 70 90"/></g>';
+const PULL_ICON = "yarn-pull-thread";
+/** A note whose own outline comes undone into a loose thread (24×24 grid, scaled up to Obsidian's 100×100). */
+const PULL_ICON_SVG =
+	'<g transform="scale(4.16667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+	// the outline: from its open right side, over the top, down the left, and off along the bottom as the thread
+	'<path d="M17 12V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4c4 0 3-4.5 6.5-4.5 3 0 3 3 6.5 3"/>' +
+	// two lines of text
+	'<path d="M7 8h6"/><path d="M7 12.5h3"/></g>';
 /** Google Keep colour names (as written by the Keep importer) → Yarn palette. */
 const KEEP_COLORS: Record<string, string> = {
 	red: "coral",
@@ -217,11 +217,11 @@ export default class YarnPlugin extends Plugin {
 		this.addSettingTab(new YarnSettingTab(this.app, this));
 
 		// Pull thread: cut the selection out into a note of its own.
-		addIcon(NEEDLE, NEEDLE_SVG);
+		addIcon(PULL_ICON, PULL_ICON_SVG);
 		this.addCommand({
 			id: "pull-thread",
 			name: "Pull thread (move selection to a new note)",
-			icon: NEEDLE,
+			icon: PULL_ICON,
 			editorCheckCallback: (checking, editor, ctx) => {
 				if (!editor.getSelection().trim()) return false;
 				if (!checking) void this.pullThread(editor, ctx.file);
@@ -231,7 +231,7 @@ export default class YarnPlugin extends Plugin {
 		this.registerEvent(
 			this.app.workspace.on("editor-menu", (menu: Menu, editor: Editor, info) => {
 				if (!editor.getSelection().trim()) return;
-				menu.addItem((i) => i.setTitle("Pull thread").setIcon(NEEDLE).setSection("selection").onClick(() => void this.pullThread(editor, info.file)));
+				menu.addItem((i) => i.setTitle("Pull thread").setIcon(PULL_ICON).setSection("selection").onClick(() => void this.pullThread(editor, info.file)));
 			}),
 		);
 
