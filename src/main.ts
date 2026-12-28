@@ -58,16 +58,13 @@ const WEAVE_ID_KEY = "weave-id";
 const WEAVE_TAG_KEY = "weave-tag";
 const CHROME_CLASS = "yarn-chrome-hidden";
 const ICON = "yarn-ball";
-/** A little ball of yarn with a loose thread (drawn on Obsidian's 100×100 icon grid). */
+/** A little ball of yarn with a loose thread (drawn on a 24×24 grid, scaled up to Obsidian's 100×100). */
 const ICON_SVG =
-	'<g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">' +
-	'<circle cx="55" cy="45" r="34"/>' +
-	// three long wraps sweeping across the ball
-	'<path d="M33 19 Q 50 50 88 53"/><path d="M24 31 Q 42 60 84 63"/><path d="M21 44 Q 36 68 76 72"/>' +
-	// shorter wraps crossing behind them
-	'<path d="M57 11 Q 56 26 45 35"/><path d="M73 16 Q 70 33 55 43"/><path d="M84.5 28 Q 80 42 67 48.7"/>' +
-	// the loose end, curling away
-	'<path d="M27 65 C 15 65 9 74 12 81 C 15 88 24 88 36 88"/></g>';
+	'<g transform="scale(4.16667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+	// one thread: the lowest wrap turns up into the ball's right side, round the top and down the left, and runs off as the loose end
+	'<path d="M2.39 9.17A24.95 24.95 0 0 0 13.07 17.47A4.1 4.1 0 0 0 17.8 16.26A8.75 8.75 0 1 0 2.25 10.75A9.5 11 0 0 0 11.75 21.75H21.5"/>' +
+	// two more wraps, their left ends free so they don't clot at 14 to 16px
+	'<path d="M7.17 7.78A20.35 20.35 0 0 0 18.95 14.41"/><path d="M11.23 5.82A16.05 16.05 0 0 0 19.73 10.18"/></g>';
 const NEEDLE = "yarn-needle";
 /** A sewing needle with a thread through its eye. */
 const NEEDLE_SVG =
