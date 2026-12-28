@@ -4,7 +4,7 @@ import builtins from "builtin-modules";
 const prod = process.argv[2] === "production";
 const harness = process.argv.includes("--harness");
 
-const common = { bundle: true, target: "es2018", logLevel: "info", sourcemap: prod ? false : "inline", treeShaking: true };
+const common = { bundle: true, target: "es2018", logLevel: "info", sourcemap: prod ? false : "inline", treeShaking: true, loader: { ".webp": "dataurl" } };
 
 if (harness) {
   await esbuild.build({ ...common, entryPoints: ["harness/mock.ts"], outfile: "harness/harness.js", format: "iife" });

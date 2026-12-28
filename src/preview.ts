@@ -11,6 +11,8 @@ export interface Preview {
 	/** First embedded image link target, if any (wikilink path or markdown URL). */
 	image?: string;
 	truncated: boolean;
+	/** How long the whole note is, in characters. */
+	length: number;
 }
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
@@ -97,7 +99,7 @@ export function buildPreview(md: string, title: string, maxLines = 10): Preview 
 		else lines.push(item);
 		lastBlank = false;
 	}
-	return { lines, image: findImage(body), truncated };
+	return { lines, image: findImage(body), truncated, length: body.trim().length };
 }
 
 /** Whole note (title and body, without properties and %%comments%%) as lowercase text, for searching. */

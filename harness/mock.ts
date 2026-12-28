@@ -2,6 +2,8 @@
 // screenshotted without Obsidian. Not shipped in the plugin.
 import { Board, BoardHost, NoteRef, NoteStyle } from "../src/board";
 import { attachFeel } from "../src/feel";
+import { LOOK_NOTES, PLAIN_NOTES } from "./look-notes";
+import { PAINTINGS } from "../src/pictures";
 
 const ICONS: Record<string, string> = {
 	search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
@@ -11,6 +13,7 @@ const ICONS: Record<string, string> = {
 	tag: '<path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r=".5"/>',
 	"maximize-2": '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
 	"minimize-2": '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
+	"chevron-right": '<path d="m9 18 6-6-6-6"/>',
 	palette: '<circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 0 0 0 20c1 0 1.6-.8 1.6-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1a1.6 1.6 0 0 1 1.6-1.7h2A5.6 5.6 0 0 0 22 11 10 10 0 0 0 12 2z"/>',
 	pin: '<path d="M12 17v5M9 10.8V4h6v6.8l3 3.2v3H6v-3z"/>',
 	"pin-off": '<path d="M2 2l20 20M12 17v5M9 9v1.8L6 14v3h11M15 9.3V4H9"/>',
@@ -59,6 +62,13 @@ const bodies = new Map<string, string>();
 const styles = new Map<string, NoteStyle>();
 const now = Date.now();
 const count = Number(params.get("count") ?? 60);
+// ?look=default puts the Default theme on (&type=cozy for its other typeface); ?notes=look shows invented notes with tags and colours
+const look = params.get("look") === "default";
+if (params.get("notes") === "look") NOTES.splice(0, NOTES.length, ...LOOK_NOTES);
+if (params.get("notes") === "plain") NOTES.splice(0, NOTES.length, ...PLAIN_NOTES);
+// ?big=3,7 marks those notes big; ?pinpic=1 gives the first note a picture
+for (const i of (params.get("big") ?? "").split(",").filter(Boolean)) NOTES[Number(i)].style = { ...NOTES[Number(i)].style, big: true };
+if (params.get("pinpic")) NOTES[0].body = "![[poplars.jpg]]\n" + NOTES[0].body;
 for (let i = 0; i < count; i++) {
 	const n = NOTES[i % NOTES.length];
 	const title = i < NOTES.length ? n.title : `${n.title} (${Math.floor(i / NOTES.length) + 1})`;
@@ -81,10 +91,11 @@ const host: BoardHost = {
 		return bodies.get(id) ?? "";
 	},
 	getStyle: (id) => styles.get(id) ?? {},
-	tagLabel: (t) => (t.toLowerCase() === "characters/lalka" ? "A Portrait of Lalka by Milād" : t.toLowerCase() === "forms" ? "Entropic Forms, or The Story of Alice" : t),
+	tagLabel: (t) => (t === "lanternkeeper" ? "The Lantern Keeper, a novel" : t === "fieldnotes" ? "Field Notes" : t.toLowerCase() === "characters/lalka" ? "A Portrait of Lalka by Milād" : t.toLowerCase() === "forms" ? "Entropic Forms, or The Story of Alice" : t),
 	getTags: (id) => [...new Set((bodies.get(id) ?? "").match(/#[A-Za-z][\w/-]*/g) ?? [])].map((t) => t.slice(1)),
 	setStyle: async (id, patch) => void styles.set(id, { ...styles.get(id), ...patch }),
-	resolveImage: () => null,
+	panelPicture: () => (params.has("pic") ? PAINTINGS[Number(params.get("pic"))] ?? null : PAINTINGS[0]),
+	resolveImage: (link) => (look ? "pics/" + link : null),
 	open: (id, newTab) => log("open " + id + (newTab ? " (new tab)" : "")),
 	create: () => log("create"),
 	remove: async (id) => void log("remove " + id),
@@ -106,6 +117,7 @@ const host: BoardHost = {
 		log("chrome hidden: " + h);
 	},
 	// ?sync=synced|syncing|paused|error|disconnected; window.sync = "…" then board.updateSync() changes it live.
+	look: look ? { card: 250, maxCard: 360, gap: 16, tagRow: true, panel: true } : null,
 	syncStatus: () => (window as any).sync ?? params.get("sync"),
 	bottomInset: () => Number(params.get("inset") ?? 0),
 };
@@ -114,6 +126,11 @@ const root = document.getElementById("app") as HTMLElement;
 // ?hidden=1 builds the board while its container is hidden (as can happen while Obsidian starts).
 if (params.get("hidden")) root.style.display = "none";
 let board = new Board(root, host);
+if (look) {
+	root.classList.add("yd-scope", "yd");
+	root.dataset.yt = params.get("type") ?? "book";
+	attachFeel(root, { restAfter: () => 0 });
+}
 (window as any).board = board;
 // ?res=aura|tide|ember|meadow puts the Resonance theme on, the way YarnView.syncTheme does in Obsidian.
 const res = params.get("res");
@@ -129,7 +146,8 @@ if (res) {
 	(window as any).board = board;
 	return board;
 };
-void board.restore({ query: params.get("q") ?? "" }).then(() => {
+const fonts = look ? Promise.all(["Yarn Mona", "Yarn Book"].map((f) => document.fonts.load(`400 16px "${f}"`))) : Promise.resolve();
+void fonts.then(() => board.restore({ query: params.get("q") ?? "" })).then(() => {
 	if (params.get("sheet")) board.openSheet(notes[1].id);
 	document.body.dataset.ready = "1";
 });

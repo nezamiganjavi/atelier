@@ -2,6 +2,7 @@
 // seed / parse / reconcile / save path as in Obsidian. Not shipped in the plugin.
 import { Weave, WeaveHost, WeaveUi } from "../src/weave";
 import { attachFeel } from "../src/feel";
+import { lookWeave } from "./look-notes";
 import { addLink, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, uncutLinks, WItem, WeaveModel } from "../src/weavemodel";
 
 const BODIES: Record<string, string> = {
@@ -38,6 +39,10 @@ const dark = params.get("theme") === "dark";
 document.body.classList.add(dark ? "theme-dark" : "theme-light");
 const log = (msg: string) => ((document.getElementById("log") as HTMLElement).textContent = msg);
 
+// ?story=1: an invented story with several scenes and coloured notes
+const story = params.get("story") ? lookWeave() : null;
+if (story) Object.assign(BODIES, story.bodies);
+
 const ui: WeaveUi = { skin: params.get("skin") ?? "snap", density: "peek", loosePos: "bottom", looseDefaultMin: false, basketPin: (params.get("pin") as WeaveUi["basketPin"]) ?? "off", timeline: params.get("line") !== "off", trayRows: params.get("rows") === "one" ? "one" : "full", showNumbers: params.get("nums") !== "off", centerThread: !!params.get("center"), width: (params.get("width") as WeaveUi["width"]) ?? "narrow", form: params.get("form") === "classic" ? undefined : "snap", carry: params.get("carry") === "live" ? "live" : "seam", defLeft: "Keep in mind", defThread: "Thread", defRight: "Texture" };
 const defaults = { left: ui.defLeft, thread: ui.defThread, right: ui.defRight };
 const keyOf = (l: string) => l.toLowerCase();
@@ -58,8 +63,8 @@ const save = (m: WeaveModel) => {
 const stamps = new Set<string>();
 
 const host: WeaveHost = {
-	title: "A Portrait of Lalka by Milād",
-	info: (link) => ({ title: /^\d{4}-/.test(link) ? "" : link, missing: !(link in BODIES) }),
+	title: story?.title ?? "A Portrait of Lalka by Milād",
+	info: (link) => ({ title: /^\d{4}-/.test(link) ? "" : link, missing: !(link in BODIES), color: story?.colors[link] }),
 	read: async (link) => BODIES[link] ?? "",
 	// like the plugin's search index: title and text in lowercase
 	searchText: async (link) => (link + "\n" + (BODIES[link] ?? "")).toLowerCase(),
@@ -197,11 +202,12 @@ if (big > 0) {
 	if (params.get("lmin")) host.flags["min:" + m.scenes[Number(params.get("lmin")) - 1].name] = true;
 	weave.setModel(m);
 }
+if (story) weave.setModel(story.model);
 // ?skin=resonance: give it the palette scope and motion layer, as WeaveView.syncTheme does in Obsidian.
-if (ui.skin === "resonance") {
+if (ui.skin === "resonance" || ui.skin === "default") {
 	const app = document.getElementById("app") as HTMLElement;
 	const yw = app.querySelector<HTMLElement>(".yw-root");
-	if (yw) { yw.classList.add("yg-scope"); yw.dataset.yp = params.get("yp") ?? "aura"; yw.dataset.ys = params.get("ys") ?? "colour"; }
+	if (yw) { yw.classList.add("yg-scope", "yd-scope"); yw.dataset.yt = params.get("type") ?? "book"; yw.dataset.yp = params.get("yp") ?? "aura"; yw.dataset.ys = params.get("ys") ?? "colour"; }
 	attachFeel(app, { restAfter: () => 0 });
 }
 // Ctrl/Cmd+F finds a note, as the weave view's own shortcut does in Obsidian

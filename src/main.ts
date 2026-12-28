@@ -25,16 +25,17 @@ import {
 	setIcon,
 	Scope,
 } from "obsidian";
-import { Board, BoardHost, BoardState, NoteRef, NoteStyle, SearchTiming } from "./board";
+import { Board, BoardHost, BoardLook, BoardState, NoteRef, NoteStyle, SearchTiming } from "./board";
 import { FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
 import { readSyncStatus, watchSyncStatus } from "./syncstatus";
-import { FAB_PRESETS } from "./palette";
+import { FAB_PRESETS, colorById } from "./palette";
 import { buildPreview, isPlaceholderTitle } from "./preview";
 import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, liveSkin } from "./weave";
 import { attachFeel, openFrom } from "./feel";
 import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
 import { NotePicker, TaggedPicker } from "./pickers";
+import { PAINTINGS, ofTheDay } from "./pictures";
 
 export const VIEW_TYPE = "yarn-view";
 export const WEAVE_VIEW = "yarn-weave";
@@ -42,6 +43,7 @@ const WEAVE_ICON = "waypoints";
 const COLOR_KEY = "card-color";
 const WALLPAPER_KEY = "card-wallpaper";
 const PINNED_KEY = "card-pinned";
+const BIG_KEY = "card-big";
 /** On a weave's note: its ID, and the tag notes were last added from. */
 const WEAVE_ID_KEY = "weave-id";
 const WEAVE_TAG_KEY = "weave-tag";
@@ -98,7 +100,11 @@ interface YarnSettings {
 	hideChrome: boolean;
 	cardFont: "system" | "obsidian";
 	/** The look of the whole plugin: the board, its sheets and weaves. */
-	globalTheme: "basic" | "resonance";
+	globalTheme: "basic" | "default" | "resonance";
+	/** Default: a book serif for titles and writing, or the plainer, cozier sans for everything. */
+	defaultType: "book" | "cozy";
+	/** Default: what lies above the pinned notes when none has a picture: "yarn" (its paintings), "none", or "folder:" and a path. */
+	pinPicture: string;
 	/** Resonance: the colour of its light. */
 	resonancePalette: "aura" | "tide" | "ember" | "meadow";
 	/** The shade of pressed-in shapes in Resonance: in the hue of the palette, or plain grey. */
@@ -126,6 +132,9 @@ interface YarnSettings {
 	weaveFlags: Record<string, Record<string, boolean>>;
 }
 
+/** The Default theme's board: roomier cards that fill the width, and the row of tags. */
+const DEFAULT_LOOK: BoardLook = { card: 250, maxCard: 360, gap: 16, tagRow: true, panel: true };
+
 const DEFAULTS: YarnSettings = {
 	openOnStartup: true,
 	folder: "",
@@ -140,6 +149,8 @@ const DEFAULTS: YarnSettings = {
 	hideChrome: false,
 	cardFont: "system",
 	globalTheme: "basic",
+	defaultType: "book",
+	pinPicture: "yarn",
 	resonancePalette: "aura",
 	resonanceShade: "colour",
 	resonanceRest: true,
@@ -361,23 +372,26 @@ export default class YarnPlugin extends Plugin {
 		this.updateChrome();
 	}
 
-	get resonant(): boolean {
-		return this.settings.globalTheme === "resonance";
+	/** The Default theme's typefaces are in the styles; the browser reads them on first use, and cards measured before that come out wrong. */
+	async fontsReady(): Promise<void> {
+		if (this.settings.globalTheme !== "default") return;
+		const faces = ['400 16px "Yarn Mona"', '400 16px "Yarn Book"'].map((f) => document.fonts.load(f).catch(() => []));
+		await Promise.race([Promise.all(faces), new Promise((r) => window.setTimeout(r, 500))]);
 	}
 
 	/** Put the global theme on every open board and weave. Safe to call often. */
 	applyTheme(): void {
-		const on = this.resonant;
-		this.forEachView((v) => v.syncTheme(on));
+		this.forEachView((v) => v.syncTheme(this.settings.globalTheme));
 		this.forEachWeave((v) => v.syncTheme());
 	}
 
 	/** The theme's colours live in CSS variables scoped to this element. */
 	themeScope(el: HTMLElement | null | undefined): void {
 		if (!el) return;
-		el.classList.add("yg-scope");
+		el.classList.add("yg-scope", "yd-scope");
 		el.dataset.yp = this.settings.resonancePalette;
 		el.dataset.ys = this.settings.resonanceShade === "grey" ? "grey" : "colour";
+		el.dataset.yt = this.settings.defaultType === "cozy" ? "cozy" : "book";
 	}
 
 	private sidebarsWereOpen: { left: boolean; right: boolean } | null = null;
@@ -805,7 +819,7 @@ export default class YarnPlugin extends Plugin {
 		const pinned = pin === undefined || pin === null ? keep.pinned : pin === true || pin === "true";
 		const ownColor = str(fm?.[COLOR_KEY]);
 		const color = ownColor === "none" ? undefined : ownColor ?? keep.color;
-		return { color, wallpaper: str(fm?.[WALLPAPER_KEY]), pinned };
+		return { color, wallpaper: str(fm?.[WALLPAPER_KEY]), pinned, big: typeof fm?.[BIG_KEY] === "boolean" ? fm[BIG_KEY] : undefined };
 	}
 
 	async setStyle(id: string, patch: NoteStyle): Promise<void> {
@@ -828,9 +842,38 @@ export default class YarnPlugin extends Plugin {
 					else if (keep.pinned) fm[PINNED_KEY] = false;
 					else delete fm[PINNED_KEY];
 				}
+				if ("big" in patch) {
+					if (typeof patch.big === "boolean") fm[BIG_KEY] = patch.big;
+					else delete fm[BIG_KEY];
+				}
 			},
 			{ mtime: f.stat.mtime },
 		);
+	}
+
+	/** The vault's folders that hold pictures, with the pictures in each. */
+	pictureFolders(): Map<string, TFile[]> {
+		const out = new Map<string, TFile[]>();
+		for (const f of this.app.vault.getFiles()) {
+			if (!IMAGE_EXT.has(f.extension.toLowerCase())) continue;
+			const path = f.parent?.path ?? "/";
+			const list = out.get(path);
+			if (list) list.push(f);
+			else out.set(path, [f]);
+		}
+		return out;
+	}
+
+	/** Today's picture for above the pinned notes. A folder that is gone or empty gives way to Yarn's own. */
+	panelPicture(): string | null {
+		const from = this.settings.pinPicture;
+		if (from === "none") return null;
+		if (from.startsWith("folder:")) {
+			const dir = this.app.vault.getAbstractFileByPath(from.slice(7) || "/");
+			const own = dir instanceof TFolder ? dir.children.filter((f): f is TFile => f instanceof TFile && IMAGE_EXT.has(f.extension.toLowerCase())) : [];
+			if (own.length) return this.app.vault.getResourcePath(ofTheDay(own.sort((a, b) => (a.path < b.path ? -1 : 1))));
+		}
+		return ofTheDay(PAINTINGS);
 	}
 
 	resolveImage(link: string, sourceId: string): string | null {
@@ -994,16 +1037,17 @@ class YarnView extends ItemView {
 			tagLabel: (tag) => p.tagLabel(tag),
 			setStyle: (id, patch) => p.setStyle(id, patch),
 			resolveImage: (link, src) => p.resolveImage(link, src),
+			panelPicture: () => p.panelPicture(),
 			open: (id, newTab) => {
 				const f = p.file(id);
 				if (!f) return;
-				const card = newTab || !p.resonant ? null : this.contentEl.querySelector<HTMLElement>(`.yarn-column .yarn-card[data-id="${CSS.escape(id)}"]`);
+				const card = newTab || p.settings.globalTheme === "basic" ? null : this.contentEl.querySelector<HTMLElement>(`:is(.yarn-column, .yarn-panel) > .yarn-card[data-id="${CSS.escape(id)}"]`);
 				if (card) openFrom(card, "card");
 				const target = newTab ? this.app.workspace.getLeaf("tab") : this.leaf;
 				void target.openFile(f, { active: true });
 			},
 			create: () => {
-				const fab = p.resonant ? this.contentEl.querySelector<HTMLElement>(".yarn-fab") : null;
+				const fab = p.settings.globalTheme !== "basic" ? this.contentEl.querySelector<HTMLElement>(".yarn-fab") : null;
 				if (fab) openFrom(fab, "new");
 				void p.createNote(this.leaf);
 			},
@@ -1042,11 +1086,15 @@ class YarnView extends ItemView {
 			// Desktop has Obsidian's own icon in the status bar; on phones and tablets it is tucked in the sidebar.
 			syncStatus: () => (Platform.isMobile ? readSyncStatus(this.app) : null),
 			index: p.searchIndex,
+			get look() {
+				return p.settings.globalTheme === "default" ? DEFAULT_LOOK : null;
+			},
 		};
 		this.contentEl.empty();
 		this.board = new Board(this.contentEl, host);
 		p.updateChrome();
-		await this.board.restore(this.pending ?? p.lastState);
+		await p.fontsReady();
+		await this.board?.restore(this.pending ?? p.lastState);
 		this.pending = null;
 		// Android back button closes the colour sheet first.
 		this.scope?.register([], "Escape", () => {
@@ -1065,19 +1113,28 @@ class YarnView extends ItemView {
 			this.board.destroy();
 			this.board = null;
 		}
-		this.syncTheme(false);
+		this.syncTheme("basic");
 		this.plugin.updateChrome();
 	}
 
 	private feel: (() => void) | null = null;
-	/** Resonance on or off for this board: its class, its palette and its interaction layer. */
-	syncTheme(on: boolean): void {
+	private look = "";
+	/** The global theme on this board: its class, its palette or typeface, and its interaction layer. */
+	syncTheme(theme: YarnSettings["globalTheme"]): void {
 		// Board turns the element it is given into its root (it adds "yarn-root" to contentEl itself), so the
 		// root is this view's own content element, not a child of it.
 		const p = this.plugin, root = this.board ? this.contentEl : null;
 		if (root) p.themeScope(root);
-		this.contentEl.classList.toggle("yg", on && !!root);
-		if (on && root && !this.feel) this.feel = attachFeel(this.contentEl, { restAfter: () => (p.settings.resonanceRest ? 3500 : 0) });
+		const on = theme !== "basic";
+		this.contentEl.classList.toggle("yg", theme === "resonance" && !!root);
+		this.contentEl.classList.toggle("yd", theme === "default" && !!root);
+		for (const c of ["yd-scope", "yd-view"]) this.containerEl.classList.toggle(c, theme === "default" && !!root);
+		// another look, or another typeface, takes other room: lay an open board out again
+		const look = root ? theme + (theme === "default" ? p.settings.defaultType : "") : "";
+		const was = this.look;
+		this.look = look;
+		if (was && look && was !== look) void p.fontsReady().then(() => this.board?.relook());
+		if (on && root && !this.feel) this.feel = attachFeel(this.contentEl, { restAfter: () => (p.settings.globalTheme === "resonance" && p.settings.resonanceRest ? 3500 : 0) });
 		else if ((!on || !root) && this.feel) {
 			this.feel();
 			this.feel = null;
@@ -1141,11 +1198,12 @@ class WeaveView extends ItemView {
 	}
 
 	private feel: (() => void) | null = null;
-	/** The Resonance look is one of the weave looks; when it is the one in use, give it its palette and motion. */
+	/** The global themes are weave looks too; when one of them is in use, give it its palette or typeface, and its motion. */
 	syncTheme(): void {
 		const p = this.plugin, root = this.weave ? this.contentEl.querySelector<HTMLElement>(".yw-root") : null;
 		p.themeScope(root);
-		const on = !!root && p.settings.weave.skin === "resonance";
+		const on = !!root && ["resonance", "default"].includes(p.settings.weave.skin);
+		for (const c of ["yd-scope", "yd-view"]) this.containerEl.classList.toggle(c, !!root && p.settings.weave.skin === "default");
 		if (on && !this.feel) this.feel = attachFeel(this.contentEl, { restAfter: () => 0 });
 		else if (!on && this.feel) {
 			this.feel();
@@ -1182,7 +1240,7 @@ class WeaveView extends ItemView {
 			info: (link) => {
 				const d = this.dest(link);
 				const name = d ? d.basename : link.split("/").pop() || link;
-				return { title: d && isPlaceholderTitle(name) ? "" : name, missing: !d };
+				return { title: d && isPlaceholderTitle(name) ? "" : name, missing: !d, color: d ? colorById(p.getStyle(d.path).color)?.id : undefined };
 			},
 			read: async (link) => {
 				const d = this.dest(link);
@@ -1510,22 +1568,51 @@ class YarnSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Global theme")
-			.setDesc("The look of the board and of weaves. Basic follows your Obsidian theme. Resonance is a white surface whose notes rise out of it on soft coloured light.")
+			.setDesc("The look of the board and of weaves. Basic follows your Obsidian theme. Default is a new look still being tried out: white notes on soft lavender, strong colours, and pinned notes together under a picture. Resonance is a white surface whose notes rise out of it on soft coloured light.")
 			.addDropdown((d) =>
 				d
-					.addOptions({ basic: "Basic", resonance: "Resonance" })
+					.addOptions({ basic: "Basic", default: "Default (Experimental)", resonance: "Resonance (Beta)" })
 					.setValue(s.globalTheme)
 					.onChange(async (v) => {
 						s.globalTheme = v as YarnSettings["globalTheme"];
 						// Weaves follow the global theme, and can still be given another look of their own afterwards.
-						if (s.globalTheme === "resonance") s.weave.skin = "resonance";
-						else if (s.weave.skin === "resonance") s.weave.skin = "snap";
+						if (s.globalTheme !== "basic") s.weave.skin = s.globalTheme;
+						else if (s.weave.skin === "resonance" || s.weave.skin === "default") s.weave.skin = "snap";
 						await save(false);
 						this.plugin.forEachWeave((w) => w.weave?.restyle());
 						this.plugin.updateChrome();
 						this.display();
 					}),
 			);
+		if (s.globalTheme === "default") {
+			new Setting(containerEl)
+				.setName("Typeface")
+				.setDesc("For the Default theme. Book: a serif for titles and writing, with a plain face for lists and buttons. Cozy: the plain face for everything.")
+				.addDropdown((d) =>
+					d
+						.addOptions({ book: "Book", cozy: "Cozy" })
+						.setValue(s.defaultType)
+						.onChange(async (v) => {
+							s.defaultType = v as YarnSettings["defaultType"];
+							await save(false);
+							this.plugin.updateChrome();
+						}),
+				);
+			new Setting(containerEl)
+				.setName("Picture above pinned notes")
+				.setDesc("For the Default theme. Yarn's four Monet paintings, or the pictures in one of your folders, a different one each day. A pinned note with a picture of its own is shown there instead.")
+				.addDropdown((d) => {
+					d.addOptions({ yarn: "Yarn's paintings", none: "No picture" });
+					const folders = [...this.plugin.pictureFolders()].sort((a, b) => a[0].localeCompare(b[0]));
+					for (const [path, pics] of folders) d.addOption("folder:" + path, `${path === "/" ? "Top of the vault" : path} (${pics.length})`);
+					if (s.pinPicture.startsWith("folder:") && !folders.some(([path]) => "folder:" + path === s.pinPicture)) d.addOption(s.pinPicture, s.pinPicture.slice(7) + " (no pictures)");
+					d.setValue(s.pinPicture).onChange(async (v) => {
+						s.pinPicture = v;
+						await save(false);
+						this.plugin.forEachView((view) => view.board?.relook());
+					});
+				});
+		}
 		if (s.globalTheme === "resonance") {
 			new Setting(containerEl)
 				.setName("Resonance palette")
