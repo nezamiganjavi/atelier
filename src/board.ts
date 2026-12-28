@@ -66,6 +66,8 @@ export interface BoardHost {
 	bottomInset?(): number;
 	/** Optional: what Obsidian Sync is doing, shown as a dot in the search bar; null shows nothing. */
 	syncStatus?(): SyncStatus | null;
+	/** Optional: show what Sync has been doing, for a tap on that dot. */
+	openSync?(): void;
 	/** Optional: a picture for the pinned notes' panel when none of them has one; null leaves the panel out. */
 	panelPicture?(): string | null;
 	/** Optional: how the look in use lays the board out, where it differs from the usual. */
@@ -462,7 +464,11 @@ export class Board {
 			void this.applyFilter(BATCH);
 		});
 		this.syncDot = el("span", "yarn-sync-dot", bar);
-		this.syncDot.setAttribute("role", "img");
+		if (this.host.openSync) {
+			this.syncDot.classList.add("is-tappable");
+			this.syncDot.setAttribute("role", "button");
+			this.syncDot.addEventListener("click", () => this.host.openSync?.());
+		} else this.syncDot.setAttribute("role", "img");
 		this.updateSync();
 		if (this.host.setChromeHidden) {
 			const btn = (this.chromeBtn = el("button", "yarn-icon-btn yarn-chrome-btn", bar));

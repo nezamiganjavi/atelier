@@ -28,7 +28,7 @@ import {
 import { Board, BoardHost, BoardLook, BoardState, NoteRef, NoteStyle, SearchTiming } from "./board";
 import { FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
-import { readSyncStatus, watchSyncStatus } from "./syncstatus";
+import { openSyncLog, readSyncStatus, watchSyncStatus } from "./syncstatus";
 import { NativePlus } from "./nativeplus";
 import { FileListWeaves } from "./filelist";
 import { FreshNote } from "./freshnote";
@@ -1139,6 +1139,7 @@ class YarnView extends ItemView {
 			bottomInset: () => p.bottomInset() + p.statusBarLift(this.contentEl),
 			// Desktop has Obsidian's own icon in the status bar; on phones and tablets it is tucked in the sidebar.
 			syncStatus: () => (Platform.isMobile ? readSyncStatus(this.app) : null),
+			openSync: () => openSyncLog(this.app),
 			index: p.searchIndex,
 			get look() {
 				return p.settings.globalTheme === "default" ? DEFAULT_LOOK : null;

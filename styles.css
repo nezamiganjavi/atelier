@@ -132,6 +132,25 @@
 	border: 1.5px solid var(--yarn-sync);
 }
 
+/* A tap opens the Sync log. The search field ends sooner to make room for it, so the dot looks the same and no tap is taken from anything else. */
+.yarn-root .yarn-sync-dot.is-tappable {
+	position: relative;
+	margin-left: 30px;
+	pointer-events: auto;
+	cursor: pointer;
+	transition: background-color 300ms ease, scale 160ms ease;
+}
+
+.yarn-sync-dot.is-tappable::after {
+	content: "";
+	position: absolute;
+	inset: -19px 0 -19px -30px;
+}
+
+.yarn-sync-dot.is-tappable:active {
+	scale: 1.5;
+}
+
 @keyframes yarn-sync-breathe {
 	50% {
 		opacity: 0.4;
@@ -2004,6 +2023,7 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 .yarn-root.yg .yarn-chrome-btn { background: var(--yg-surface); box-shadow: var(--yg-raised); }
 /* the fullscreen button is a visible key here, so the dot keeps clear of its edge */
 .yarn-root.yg .yarn-sync-dot { margin: 0 3px; }
+.yarn-root.yg .yarn-sync-dot.is-tappable { margin-left: 25px; }
 .yarn-root.yg .yarn-search-clear { margin-right: -2px; color: var(--yg-ink-3); }
 @media (hover: hover) {
 	.yarn-root.yg .yarn-icon-btn:hover { background: var(--yg-surface); color: var(--yg-ink); }

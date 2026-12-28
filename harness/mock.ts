@@ -130,6 +130,7 @@ const host: BoardHost = {
 	// ?sync=synced|syncing|paused|error|disconnected; window.sync = "…" then board.updateSync() changes it live.
 	look: look ? { card: 250, maxCard: 360, gap: 16, tagRow: true, panel: true } : null,
 	syncStatus: () => (window as any).sync ?? params.get("sync"),
+	openSync: () => log("open sync activity"),
 	bottomInset: () => Number(params.get("inset") ?? 0),
 };
 
