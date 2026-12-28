@@ -1090,7 +1090,7 @@ export class Weave {
 		const { addNote, pickTagged, pickNote, linkNotes, stamp, setOwn } = this.host;
 		const all = [];
 		if (pickTagged && linkNotes && stamp && setOwn) all.push({ title: "From a tag", hint: "Add notes with a tag that this weave has not had yet", icon: "lucide-tag", path: TAG, run: () => void this.addTagged() });
-		if (pickNote && linkNotes) all.push({ title: "Existing note", hint: "Add a note from your vault to the thread", icon: "lucide-file-search", path: FILE_FIND, run: () => void this.addExisting() });
+		if (pickNote && linkNotes) all.push({ title: "Existing note", hint: "Add a note from your vault; it goes in Loose", icon: "lucide-file-search", path: FILE_FIND, run: () => void this.addExisting() });
 		if (addNote) all.push({ title: "New note", hint: "Write a note; it goes in Loose", icon: "lucide-square-pen", path: PEN, run: () => void this.addNote() });
 		return all;
 	}
@@ -1143,19 +1143,17 @@ export class Weave {
 		fab.setAttribute("aria-label", open ? "Close" : "Add a note");
 	}
 
-	/** The weave with a note added at the end of a scene's thread (in the basket when there is no such scene). */
-	private withNote(link: string, sceneId: string | undefined): { model: WeaveModel; id: string } {
-		const model = clone(this.state), item = newItem(link);
-		const sc = model.scenes.find((x) => x.id === sceneId);
-		if (sc) {
-			sc.beats.push({ item, sides: {} });
-			sc.collapsed = undefined; // so it is there to see
-		} else model.basket.push(item);
-		return { model, id: item.id };
+	/** The weave with a note put first in a scene's Loose (in the basket when there is no such scene). */
+	private withNote(item: WItem, sceneId: string | undefined): WeaveModel {
+		const model = clone(this.state);
+		(model.scenes.find((x) => x.id === sceneId)?.loose ?? model.basket).unshift(item);
+		return model;
 	}
-	private addedTo(sceneId: string | undefined, what: string): void {
-		const name = this.state.scenes.find((x) => x.id === sceneId)?.name;
-		this.toast(name ? `${what} added to “${name}”` : `${what} added to the basket`);
+	private addedTo(sc: WScene | undefined, item: WItem): void {
+		this.toast(sc ? `Added to Loose in “${sc.name}”` : `“${this.nameOf(item.link)}” added to the weave`, {
+			label: "Show",
+			run: () => this.goTo((allItems(this.state).find((x) => x.link === item.link) ?? item).id),
+		});
 	}
 
 	/** A new note, made as the app makes new notes, linked in the weave's note and put first in Loose of the scene in view (in the basket when there is none). The view stays where it is. */
@@ -1166,10 +1164,8 @@ export class Weave {
 		const made = await this.host
 			.addNote(
 				(link) => {
-					const model = clone(this.state), sc = model.scenes.find((x) => x.id === scene);
 					item.link = link;
-					(sc ? sc.loose : model.basket).unshift(item);
-					return model;
+					return this.withNote(item, scene);
 				},
 				async (link, name, discard) => {
 					// by then it may have its own title, and may have been moved or taken out
@@ -1187,8 +1183,7 @@ export class Weave {
 								label: "Keep it",
 								run: async () => {
 									if (this.busy) return;
-									const model = clone(this.state), to = model.scenes.find((x) => x.id === sc?.id);
-									(to ? to.loose : model.basket).unshift(now);
+									const model = this.withNote(now, sc?.id);
 									await back(model).then(
 										() => {
 											this.state = model;
@@ -1200,7 +1195,7 @@ export class Weave {
 							});
 						}
 					}
-					this.toast(sc ? `Added to Loose in “${sc.name}”` : `“${name}” added to the weave`, { label: "Show", run: () => this.goTo((allItems(this.state).find((x) => x.link === link) ?? now).id) });
+					this.addedTo(sc, now);
 				},
 			)
 			.catch(() => null);
@@ -1209,7 +1204,7 @@ export class Weave {
 		this.redraw();
 	}
 
-	/** A note the vault already has, picked by the user, put in the same place. One that is in the weave already is shown instead. */
+	/** A note the vault already has, picked by the user, put in the same place; the view stays here too. One that is in the weave already is shown instead. */
 	private async addExisting(): Promise<void> {
 		if (!this.host.pickNote || !this.host.linkNotes || this.busy) return;
 		const scene = this.sceneInView()?.id; // before the picker, whose keyboard shrinks the view on a phone
@@ -1221,7 +1216,7 @@ export class Weave {
 			return this.toast(`“${this.nameOf(there.link)}” is already in this weave`);
 		}
 		const base = this.state;
-		const { model, id } = this.withNote(pick.link, scene);
+		const item = newItem(pick.link), model = this.withNote(item, scene);
 		this.state = model;
 		this.redraw();
 		const restore = await this.host.linkNotes([pick.link], model).catch(() => null);
@@ -1233,8 +1228,7 @@ export class Weave {
 			return this.toast("Couldn't add that note");
 		}
 		this.undoWith(base, restore);
-		this.goTo(id);
-		this.addedTo(scene, `“${this.nameOf(pick.link)}”`);
+		this.addedTo(model.scenes.find((x) => x.loose.includes(item)), item);
 	}
 
 	/** Notes with a tag that this weave has not taken in before, ticked off a list by the user. They go in the basket, and are marked once they are sorted from there. */
