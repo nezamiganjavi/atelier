@@ -30,6 +30,7 @@ import { FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
 import { readSyncStatus, watchSyncStatus } from "./syncstatus";
 import { NativePlus } from "./nativeplus";
+import { FileListWeaves } from "./filelist";
 import { FreshNote } from "./freshnote";
 import { NoteSheet } from "./notesheet";
 import { FAB_PRESETS, colorById } from "./palette";
@@ -329,6 +330,7 @@ export default class YarnPlugin extends Plugin {
 			this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.updateChrome()));
 			this.registerEvent(this.app.workspace.on("layout-change", () => this.updateChrome()));
 			this.nativePlus.attach();
+			new FileListWeaves(this, WEAVE_ICON, (f) => void this.openWeave(f)).attach();
 			if (Platform.isMobile) {
 				const showSync = () => this.forEachView((v) => v.board?.updateSync());
 				for (const ref of watchSyncStatus(this.app, showSync)) this.registerEvent(ref);
@@ -709,10 +711,8 @@ export default class YarnPlugin extends Plugin {
 	/** Open the weave of a note: on a phone in place of the note (Back returns to it), on desktop in a new tab. */
 	async openWeave(file: TFile): Promise<void> {
 		const ws = this.app.workspace;
-		let leaf: WorkspaceLeaf | null = null;
-		this.forEachWeave((v) => {
-			if (v.file === file) leaf = v.leaf;
-		});
+		// by its state, as a tab not shown since Obsidian started has no view yet
+		let leaf: WorkspaceLeaf | null = ws.getLeavesOfType(WEAVE_VIEW).find((l) => l.getViewState().state?.file === file.path) ?? null;
 		if (!leaf) {
 			leaf = Platform.isMobile ? ws.getLeaf(false) : ws.getLeaf("tab");
 			await leaf.setViewState({ type: WEAVE_VIEW, active: true, state: { file: file.path } });

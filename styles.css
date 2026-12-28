@@ -1409,6 +1409,14 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 .yarn-weave-embed-icon { display: flex; color: #d9567f; }
 .yarn-weave-embed-title { font-weight: 600; }
 .yarn-weave-embed-sub { font-size: 0.85em; color: var(--text-muted); }
+/* in Obsidian's file list. The ::before is the part to press: the whole end of the row (which is what it is positioned in) */
+.yarn-weave-mark { flex: none; align-self: center; display: flex; margin-block: -4px; margin-inline-start: auto; padding-inline: var(--size-4-2) var(--size-4-1); color: var(--nav-tag-color); cursor: pointer; }
+.yarn-weave-mark::before { content: ""; position: absolute; inset-block: 0; inset-inline-end: 0; width: 36px; }
+.yarn-weave-mark svg { width: 15px; height: 15px; }
+.is-mobile .yarn-weave-mark::before { width: 56px; }
+.is-mobile .yarn-weave-mark svg { width: 20px; height: 20px; }
+@media (hover: hover) { .yarn-weave-mark:hover { color: var(--interactive-accent); } }
+.yarn-weave-mark:active { color: var(--interactive-accent); }
 .yw-root [hidden] { display: none !important; }
 /* Resonance — a global Yarn theme (board + weave).
    Everything hangs off .yg-scope (tokens) and .yarn-root.yg / .yw-root[data-skin="resonance"] (rules). */
