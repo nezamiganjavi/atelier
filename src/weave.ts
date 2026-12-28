@@ -64,8 +64,10 @@ export interface WeaveHost {
 	/**
 	 * Optional: make a new note the way the app makes one, link it in the weave's note, and save the weave as
 	 * `place` returns it for that link, in one write. Resolves to that weave, or null if no note was made.
+	 * The note opens to be written in; `written` is called when the user is
+	 * back from it in this weave, with the link and the name the note has by then.
 	 */
-	addNote?(place: (link: string) => WeaveModel): Promise<WeaveModel | null>;
+	addNote?(place: (link: string) => WeaveModel, written: (link: string, name: string) => void): Promise<WeaveModel | null>;
 	/**
 	 * Optional: let the user pick a note of the vault. Resolves to its link, and to the link the weave already
 	 * has for it (one of `have`) when it is in the weave, or to null if nothing was picked.
@@ -1082,7 +1084,7 @@ export class Weave {
 		const all = [];
 		if (pickTagged && linkNotes && stamp && setOwn) all.push({ title: "From a tag", hint: "Add notes with a tag that this weave has not had yet", icon: "lucide-tag", path: TAG, run: () => void this.addTagged() });
 		if (pickNote && linkNotes) all.push({ title: "Existing note", hint: "Add a note from your vault to the thread", icon: "lucide-file-search", path: FILE_FIND, run: () => void this.addExisting() });
-		if (addNote) all.push({ title: "New note", hint: "Make a note and add it to the thread", icon: "lucide-square-pen", path: PEN, run: () => void this.addNote() });
+		if (addNote) all.push({ title: "New note", hint: "Write a note; it goes in Loose", icon: "lucide-square-pen", path: PEN, run: () => void this.addNote() });
 		return all;
 	}
 	/** The + unfolds into its options. */
@@ -1149,23 +1151,31 @@ export class Weave {
 		this.toast(name ? `${what} added to “${name}”` : `${what} added to the basket`);
 	}
 
-	/** A new note, made as the app makes new notes, linked in the weave's note and put on the thread of the scene in view. */
+	/** A new note, made as the app makes new notes, linked in the weave's note and put first in Loose of the scene in view (in the basket when there is none). The view stays where it is. */
 	private async addNote(): Promise<void> {
 		if (!this.host.addNote || this.busy) return;
 		const scene = this.sceneInView()?.id;
-		let id = "";
+		const item = newItem("");
 		const made = await this.host
-			.addNote((link) => {
-				const w = this.withNote(link, scene);
-				id = w.id;
-				return w.model;
-			})
+			.addNote(
+				(link) => {
+					const model = clone(this.state), sc = model.scenes.find((x) => x.id === scene);
+					item.link = link;
+					(sc ? sc.loose : model.basket).unshift(item);
+					return model;
+				},
+				(link, name) => {
+					// by then it may have its own title, and may have been moved or taken out
+					const all = allItems(this.state), now = all.find((x) => x.id === item.id) ?? all.find((x) => x.link === link);
+					if (!now) return;
+					const sc = this.state.scenes.find((x) => x.loose.includes(now));
+					this.toast(sc ? `Added to Loose in “${sc.name}”` : `“${name}” added to the weave`, { label: "Show", run: () => this.goTo((allItems(this.state).find((x) => x.link === link) ?? now).id) });
+				},
+			)
 			.catch(() => null);
 		if (!made) return this.toast("Couldn't make a new note");
 		this.state = made;
 		this.redraw();
-		this.goTo(id);
-		this.addedTo(scene, "New note");
 	}
 
 	/** A note the vault already has, picked by the user, put in the same place. One that is in the weave already is shown instead. */
@@ -2917,10 +2927,18 @@ export class Weave {
 
 	// ---------- other controls ----------
 
-	private toast(msg: string): void {
+	private toast(msg: string, action?: { label: string; run: () => void }): void {
 		this.root.querySelectorAll(Q(".toast")).forEach((t) => t.remove());
-		const t = el("div", "toast", this.root, msg);
-		window.setTimeout(() => t.remove(), 2200);
+		const t = el("div", "toast", this.root);
+		el("span", "", t, msg);
+		if (action) {
+			t.classList.add(K("has-act"));
+			el("button", "toast-act", t, action.label).addEventListener("click", () => {
+				t.remove();
+				action.run();
+			});
+		}
+		window.setTimeout(() => t.remove(), action ? 5000 : 2200);
 	}
 
 	private onClick(e: MouseEvent): void {

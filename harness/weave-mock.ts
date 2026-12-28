@@ -100,13 +100,14 @@ const host: WeaveHost = {
 		};
 	},
 	// like the plugin: an "Untitled" note, linked at the end of the note (or under ?heading=), the weave saved with it
-	addNote: async (place) => {
+	addNote: async (place, written) => {
 		let name = "Untitled";
 		for (let i = 1; name in BODIES; i++) name = "Untitled " + i;
 		BODIES[name] = "";
 		const m = place(name);
 		note = replaceBlock(addLink(note, name, params.get("heading") ?? ""), serializeWeave(m));
 		log("new note " + name);
+		window.setTimeout(() => written(name, name), 300);
 		return m;
 	},
 	// ?pick=Name: the note the picker "chooses"

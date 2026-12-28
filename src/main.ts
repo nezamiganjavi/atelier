@@ -30,6 +30,7 @@ import { FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
 import { readSyncStatus, watchSyncStatus } from "./syncstatus";
 import { NativePlus } from "./nativeplus";
+import { NoteSheet } from "./notesheet";
 import { FAB_PRESETS, colorById } from "./palette";
 import { buildPreview, isPlaceholderTitle } from "./preview";
 import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, liveSkin } from "./weave";
@@ -345,6 +346,7 @@ export default class YarnPlugin extends Plugin {
 
 	onunload(): void {
 		this.floating?.destroy();
+		this.forEachWeave((v) => v.sheet?.close());
 		this.nativePlus.detach();
 		this.reclaimTopSpace(null);
 		document.body.classList.remove(CHROME_CLASS, "yarn-system-font");
@@ -354,16 +356,23 @@ export default class YarnPlugin extends Plugin {
 	nativePlus = new NativePlus(
 		this.app,
 		() => {
-			const weave = this.app.workspace.getActiveViewOfType(WeaveView)?.weave;
+			const weave = this.activeWeave()?.weave;
 			return weave ? weave.plusOptions().reverse() : this.settings.nativePlus === "note" ? "note" : null;
 		},
 		() => this.updateChrome(),
 	);
 
+	/** The weave in use, also while a new note is being written over it. */
+	private activeWeave(): WeaveView | null {
+		let under: WeaveView | null = null;
+		this.forEachWeave((v) => v.sheet && (under = v));
+		return under ?? this.app.workspace.getActiveViewOfType(WeaveView);
+	}
+
 	/** Hide Obsidian's header and bottom bar only while a Yarn board or a weave is the active tab. */
 	updateChrome(): void {
 		const ws = this.app.workspace;
-		const active = ws.getActiveViewOfType(YarnView) ?? ws.getActiveViewOfType(WeaveView);
+		const active = ws.getActiveViewOfType(YarnView) ?? this.activeWeave();
 		const hide = !!active && this.settings.hideChrome;
 		document.body.classList.toggle(CHROME_CLASS, hide);
 		document.body.classList.toggle("yarn-system-font", this.settings.cardFont === "system");
@@ -1013,9 +1022,19 @@ export default class YarnPlugin extends Plugin {
 		return made instanceof TFile ? made : null;
 	}
 
+	/** An "Untitled" note, made as Obsidian's own New note makes it: in its folder and with its template, if one is set (1.16). */
+	async makeNote(source?: string): Promise<TFile> {
+		const from = source ?? this.app.workspace.getActiveFile()?.path ?? "";
+		const manager = this.app.fileManager as unknown as { createNewNote?(o: { sourcePath: string }): Promise<unknown> };
+		if (typeof manager.createNewNote === "function") {
+			const made = await manager.createNewNote({ sourcePath: from });
+			if (made instanceof TFile) return made;
+		}
+		return this.app.vault.create(this.untitledPath(from).path, "");
+	}
+
 	async createNote(leaf?: WorkspaceLeaf): Promise<void> {
-		const { path } = this.untitledPath();
-		const file = await this.app.vault.create(path, "");
+		const file = await this.makeNote();
 		const target = leaf ?? this.app.workspace.getLeaf(false);
 		await target.openFile(file, { active: true, state: { mode: "source" } });
 		const view = target.view;
@@ -1185,6 +1204,8 @@ class WeaveView extends ItemView {
 	private saveTimer = 0;
 	private pendingModel: WeaveModel | null = null;
 	private reloadTimer = 0;
+	/** A new note being written over this weave. */
+	sheet: NoteSheet | null = null;
 
 	constructor(leaf: WorkspaceLeaf, plugin: YarnPlugin) {
 		super(leaf);
@@ -1220,6 +1241,7 @@ class WeaveView extends ItemView {
 		await super.setState(state, result);
 	}
 	async onClose(): Promise<void> {
+		this.sheet?.close();
 		await this.flush();
 		window.clearTimeout(this.reloadTimer);
 		this.weave?.destroy();
@@ -1313,7 +1335,7 @@ class WeaveView extends ItemView {
 						menu.showAtMouseEvent(e);
 					},
 			snip: (link, m) => this.snip(link, m),
-			addNote: (place) => this.addNote(place),
+			addNote: (place, written) => this.addNote(place, written),
 			pickNote: async (have) => {
 				const keyOf = p.weaveKey(file);
 				const here = new Map(have.map((l) => [keyOf(l), l]));
@@ -1409,13 +1431,13 @@ class WeaveView extends ItemView {
 	 * templates apply as they do to any new note), its link added to this note and the weave saved with it in
 	 * one write, then the note opened to write in.
 	 */
-	private async addNote(place: (link: string) => WeaveModel): Promise<WeaveModel | null> {
+	private async addNote(place: (link: string) => WeaveModel, written: (link: string, name: string) => void): Promise<WeaveModel | null> {
 		const file = this.file;
 		if (!file) return null;
 		// this write carries the whole arrangement, so a save still waiting would only repeat it
 		window.clearTimeout(this.saveTimer);
 		this.pendingModel = null;
-		const made = await this.app.vault.create(this.plugin.untitledPath(file.path).path, "");
+		const p = this.plugin, made = await p.makeNote(file.path);
 		let model: WeaveModel | null = null;
 		await this.app.vault.process(file, (text) => {
 			const link = this.app.metadataCache.fileToLinktext(made, file.path, true);
@@ -1424,8 +1446,17 @@ class WeaveView extends ItemView {
 			this.lastBody = body;
 			return replaceBlock(addLink(text, link, this.plugin.settings.weave.addHeading ?? ""), body);
 		});
-		// opened once the weave has taken the new arrangement (on a phone the note takes the weave's place)
+		// opened once the weave has taken the new arrangement: over it, or else in a tab (on a phone, in its place)
 		window.setTimeout(async () => {
+			const under = this.contentEl.querySelector<HTMLElement>(".yw-root");
+			this.sheet?.close();
+			this.sheet = under && (await NoteSheet.open(this.app.workspace, this.leaf, under, made, () => {
+				this.sheet = null;
+				const keyOf = p.weaveKey(file), key = made.path;
+				if (this.weave) written(allItems(this.weave.model).find((x) => keyOf(x.link) === key)?.link ?? this.app.metadataCache.fileToLinktext(made, file.path, true), made.basename);
+				this.plugin.updateChrome();
+			}));
+			if (this.sheet) return this.plugin.updateChrome();
 			const leaf = this.app.workspace.getLeaf(!Platform.isMobile);
 			await leaf.openFile(made, { active: true, state: { mode: "source" } });
 			if (leaf.view instanceof MarkdownView) leaf.view.editor.focus();

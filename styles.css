@@ -2654,6 +2654,34 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 /* options go with the + when it steps aside */
 .yw-root .yw-wrap:has(> .yw-panel:not([hidden])) > .yw-plus-menu, .yw-root.yw-is-dragging .yw-plus-menu { display: none; }
 
+.yw-root .yw-toast.yw-has-act { display: flex; align-items: center; gap: 4px; box-sizing: border-box; width: max-content; padding: 4px 4px 4px 16px; }
+.yw-root .yw-has-act > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yw-root button.yw-toast-act { flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 10px; background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+
+/* ---------- writing a new note over a weave: Obsidian's editor on a sheet ---------- */
+.yarn-sheet-over { position: fixed; z-index: 40; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.yarn-sheet-over-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .38); animation: yarn-sheet-over-fade 160ms ease-out both; }
+.yarn-sheet-over-card {
+	--background-primary-alt: color-mix(in srgb, var(--text-normal) 7%, var(--background-primary)); position: relative; display: flex; flex-direction: column; box-sizing: border-box; width: min(820px, 100% - 64px); height: min(900px, 100% - 56px); overflow: hidden;
+	border-radius: 18px; background: var(--background-primary); box-shadow: 0 2px 8px rgba(0, 0, 0, .18), 0 18px 60px rgba(0, 0, 0, .34);
+	animation: yarn-sheet-over-in 220ms cubic-bezier(.2, .9, .25, 1) both;
+}
+.yarn-sheet-over-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 0; }
+.yarn-sheet-over-head button.yarn-sheet-over-done { height: 36px; padding: 0 16px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--text-accent); font-size: 15px; font-weight: 600; cursor: pointer; }
+@media (hover: hover) { .yarn-sheet-over-head button.yarn-sheet-over-done:hover { background: var(--background-modifier-hover); } }
+.yarn-sheet-over-card > .workspace-split { flex: 1 1 0; display: flex; min-height: 0; width: 100%; background: transparent; }
+.yarn-sheet-over .workspace-leaf { flex: 1; display: flex; width: 100%; height: 100%; min-width: 0; }
+.yarn-sheet-over .workspace-leaf-resize-handle, .yarn-sheet-over .view-header { display: none; }
+.yarn-sheet-over .workspace-leaf-content { --view-top-spacing: 0px; --view-top-spacing-markdown: 0px; --view-bottom-spacing: 0px; --file-margins: 8px 36px; background: transparent; }
+.yarn-sheet-over .inline-title { display: block; } /* the only place its name shows */
+@keyframes yarn-sheet-over-fade { from { opacity: 0; } }
+@keyframes yarn-sheet-over-in { from { opacity: 0; transform: translateY(24px); } }
+body.is-phone .yarn-sheet-over { align-items: flex-end; box-sizing: border-box; padding-top: var(--yarn-safe-top, 0px); }
+body.is-phone .yarn-sheet-over-card { width: 100%; height: calc(100% - 10px); border-top: 1px solid var(--background-modifier-border); border-radius: 20px 20px 0 0; }
+body.is-phone .yarn-sheet-over-head button { min-width: 44px; height: 44px; }
+body.is-phone .yarn-sheet-over .workspace-leaf-content { --file-margins: 4px 20px; }
+@media (prefers-reduced-motion: reduce) { .yarn-sheet-over-scrim, .yarn-sheet-over-card { animation: none; } }
+
 /* ---------- picking a note of the vault for a weave ---------- */
 .yarn-pick-title { display: flex; align-items: baseline; gap: 8px; }
 .yarn-pick-title > :first-child { min-width: 0; overflow-wrap: anywhere; }
