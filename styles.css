@@ -2909,7 +2909,6 @@ body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc
 	--yd-beat-s: 17px; --yd-note-s: 15.5px; --yd-small-s: 14.5px; --yd-scene-s: 23px; --yd-weave-s: 26px;
 	--yd-pad: 17px 19px 18px; --yd-brief-s: 22px; --yd-big-s: 38px; --yd-big-more: 2.5px; --yd-big-pad: 30px 34px 28px; --yd-tall-pad: 24px 24px 24px; --yd-pic-h: 230px; --yd-panel-pad: 16px; --yd-panel-gap: 12px;
 	--yd-r: 18px; --yd-r-s: 14px;
-	--yd-tool: var(--yd-ink); --yd-link-tool: var(--yd-link); /* on a bar that lies over a coloured note, whose own ink differs */
 	--yd-snap: cubic-bezier(.2, .9, .25, 1);
 }
 .yarn-root.yd:not(.is-wide) {
@@ -3080,8 +3079,8 @@ body.is-phone .workspace-leaf-content.yd-view, body.is-phone .yd-view > .view-he
 	background-color: var(--yd-n) !important;
 }
 .yarn-root.yd .yarn-card.is-sunny:has(> .yarn-card-image) { --yd-ink: oklch(from var(--yd-n) .24 .05 h); --yd-body: oklch(from var(--yd-n) .32 .06 h); --yd-mute: oklch(from var(--yd-n) .37 .06 h); }
-.yarn-root.yd .yarn-card-image { display: block; width: 100%; height: var(--yd-pic-h); max-height: none; object-fit: cover; margin-bottom: -46px; -webkit-mask-image: linear-gradient(#000 calc(100% - 96px), transparent); mask-image: linear-gradient(#000 calc(100% - 96px), transparent); }
-.yarn-root.yd .yarn-card:has(> .yarn-card-image) .yarn-card-body { position: relative; }
+.yarn-root.yd .yarn-card-image { position: relative; z-index: -1; display: block; width: 100%; height: var(--yd-pic-h); max-height: none; object-fit: cover; margin-bottom: -46px; -webkit-mask-image: linear-gradient(#000 calc(100% - 96px), transparent); mask-image: linear-gradient(#000 calc(100% - 96px), transparent); }
+.yarn-root.yd .yarn-card:has(> .yarn-card-image) { isolation: isolate; }
 .yarn-root.yd .is-tall > .yarn-card-image { height: calc(var(--yd-pic-h) * 1.75); margin-bottom: -60px; -webkit-mask-image: linear-gradient(#000 calc(100% - 130px), transparent); mask-image: linear-gradient(#000 calc(100% - 130px), transparent); }
 
 /* --- the pinned notes, on one panel its picture fills --- */
@@ -3101,7 +3100,8 @@ body.is-phone .workspace-leaf-content.yd-view, body.is-phone .yd-view > .view-he
 /* a picture of the board's own, over the pinned notes */
 .yarn-root.yd .yarn-panel { isolation: isolate; }
 .yarn-root.yd .yarn-panel.has-picture { padding-top: calc(var(--yd-pic-h) * .95); background-image: none !important; }
-.yarn-root.yd .yarn-panel.has-picture:has(> .is-lead) { --yd-dusk-at: 1.55; padding-top: calc(var(--yd-pic-h) * 1.4); } /* the note's words stand on the picture, so it darkens sooner */
+.yarn-root.yd .yarn-panel.has-picture:has(> .is-lead) { --yd-dusk-at: 1.55; padding-top: 0; } /* the note's words stand on the picture, so it darkens sooner */
+.yarn-root.yd .yarn-panel.has-picture > .is-lead { padding-top: calc(var(--yd-pic-h) * 1.4); } /* and the picture is part of the note */
 .yarn-panel-picture { position: absolute; z-index: -2; pointer-events: none; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
 /* it only gets darker lower down, in its own colour */
 .yarn-panel.has-picture::before { content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none; mix-blend-mode: multiply; background: linear-gradient(transparent calc(var(--yd-pic-h) * .4), color-mix(in srgb, var(--yd-n) 22%, transparent) var(--yd-pic-h), color-mix(in srgb, var(--yd-n) 70%, transparent) calc(var(--yd-pic-h) * var(--yd-dusk-at, 1.9)), color-mix(in srgb, var(--yd-n) 88%, transparent)); }
@@ -3120,12 +3120,19 @@ body.is-phone .workspace-leaf-content.yd-view, body.is-phone .yd-view > .view-he
 .yarn-root.yd .has-color .yarn-tag:is(:hover, :active) { color: var(--yd-ink); }
 .yarn-root.yd .yarn-tag::before { content: ""; position: absolute; } /* keeps the row's height with no text */
 @media (hover: hover) and (pointer: fine) {
-	/* a small bar in the corner, over the note: titles keep the whole line until the pointer is there */
-	.yarn-root.yd .yarn-card-tools { position: absolute; z-index: 1; float: none; top: 8px; right: 8px; margin: 0; padding: 2px; border-radius: 11px; background: var(--yd-sheet); box-shadow: 0 0 0 1px var(--yd-line), 0 3px 10px -2px rgba(20, 18, 50, .2); transform: translateY(-3px); pointer-events: none; transition: opacity 140ms ease, transform 200ms var(--yd-snap); }
-	.yarn-root.yd .yarn-card:is(:hover, :focus-within) .yarn-card-tools { opacity: 1; transform: none; pointer-events: auto; }
+	/* in the note's top corner, straight on its ground; the first line steps back for them while the pointer is there */
+	.yarn-root.yd .yarn-card-tools { position: absolute; z-index: 1; float: none; top: 8px; right: 8px; margin: 0; pointer-events: none; }
+	.yarn-root.yd .yarn-card:is(:hover, :focus-within) .yarn-card-tools { opacity: 1; pointer-events: auto; }
 	.yarn-root.yd .yarn-card.is-pinned:not(:hover, :focus-within) .yarn-card-tools { opacity: 0; }
-	.yarn-root.yd .yarn-card-tool { border-radius: 9px; color: var(--yd-tool); opacity: .8; }
-	.yarn-root.yd .is-pinned .yarn-card-pin { color: var(--yd-link-tool); opacity: 1; }
+	.yarn-root.yd .yarn-card-tool { border-radius: 9px; background: transparent; color: var(--yd-ink); opacity: .72; }
+	.yarn-root.yd .yarn-card-tool:hover { background: color-mix(in srgb, currentColor 13%, transparent); opacity: 1; }
+	.yarn-root.yd .is-pinned .yarn-card-pin { opacity: 1; }
+	.yarn-root.yd .is-pinned .yarn-card-pin svg { fill: currentColor; }
+	.yarn-root.yd .yarn-card:is(:hover, :focus-within) .yarn-card-tools + * { -webkit-mask: linear-gradient(to left, transparent 50px, #000 80px) 0 0 / 100% 1lh no-repeat, linear-gradient(#000, #000) 0 1lh / 100% 100% no-repeat; mask: linear-gradient(to left, transparent 50px, #000 80px) 0 0 / 100% 1lh no-repeat, linear-gradient(#000, #000) 0 1lh / 100% 100% no-repeat; }
+	/* on a picture they are white, and the corner behind them is a little darker */
+	.yarn-root.yd .yarn-card:has(> .yarn-card-image) .yarn-card-tools, .yarn-root.yd .has-picture > .is-lead .yarn-card-tools { top: 0; right: 0; padding: 8px 8px 44px 60px; border-top-right-radius: inherit; background: radial-gradient(100% 100% at 100% 0, rgba(12, 12, 30, .6), rgba(12, 12, 30, .28) 50%, transparent); pointer-events: none !important; }
+	.yarn-root.yd .yarn-card:has(> .yarn-card-image) .yarn-card-tool, .yarn-root.yd .has-picture > .is-lead .yarn-card-tool { color: #fff; opacity: .92; pointer-events: auto; }
+	.yarn-root.yd .yarn-card:has(> .yarn-card-image) .yarn-card-tools + *, .yarn-root.yd .has-picture > .is-lead .yarn-card-tools + * { -webkit-mask: none !important; mask: none !important; }
 }
 
 /* --- the + , exactly Obsidian's own --- */
