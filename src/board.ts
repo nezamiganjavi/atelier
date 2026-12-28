@@ -200,6 +200,22 @@ function shareOut(sizes: number[], room: number[]): number[] {
 	return to;
 }
 
+/** Two neighbouring columns for a note over both (see bestPair). */
+interface Pair {
+	at: number;
+	hole: number;
+	rest: number;
+	crowd: number;
+}
+
+/** Where a big note went: its first column, how many it covers, and from where to where (px, upwards in renderAbove). */
+interface Big {
+	col: number;
+	over: number;
+	top: number;
+	end: number;
+}
+
 export class Board {
 	private host: BoardHost;
 	private root: HTMLElement;
@@ -215,9 +231,9 @@ export class Board {
 	/** The big notes, worked out for what is on the board: two columns wide, or tall. */
 	private shapes = new Map<string, "wide" | "tall">();
 	/** Where the last few big notes went, to spread the next ones. */
-	private bigAt: Array<{ col: number; top: number }> = [];
+	private bigAt: Big[] = [];
 	/** The same for notes added above, counted upwards as renderAbove does. */
-	private bigUp: Array<{ col: number; top: number }> = [];
+	private bigUp: Big[] = [];
 	/** Cards of the batch being laid out: nobody has seen them yet, so they may still change height. */
 	private unseen = new Set<HTMLElement>();
 	/** What fitContent found: the height of a line, how many are shown, and how many more there are. */
@@ -879,8 +895,10 @@ export class Board {
 	private async markBig(from: number, to: number): Promise<void> {
 		if (!this.host.look?.panel || this.colCount < 2) return this.shapes.clear();
 		const reach = Math.min(12, Math.max(9, this.colCount * 2));
-		const first = Math.max(this.pinnedCount, from - 3 * reach);
-		const near = this.shown.slice(first, to + 3 * reach);
+		/** This many ordinary notes at least between two big ones, so that they don't end up side by side. */
+		const apart = Math.max(3, Math.round(this.colCount * 0.75));
+		const first = Math.max(this.pinnedCount, from - 5 * reach);
+		const near = this.shown.slice(first, to + 5 * reach);
 		const picture: boolean[] = [];
 		const writing = await Promise.all(near.map(async (n, i) => {
 			const p = await this.previewFor(n);
@@ -895,11 +913,13 @@ export class Board {
 			return true;
 		};
 		const wide = writing.map((_, i) => most(writing, i));
-		const height = writing.map((w, i) => (picture[i] ? 1e6 : wide[i] ? 0 : w));
+		near.forEach((n, i) => !picture[i] && this.styleOf(n.id).big && (wide[i] = true));
+		const clear = (big: boolean[], at: number) => !big.slice(Math.max(0, at - apart), at + apart + 1).some(Boolean);
+		const height = writing.map((w, i) => (!clear(wide, i) ? 0 : picture[i] ? 1e6 : w));
 		const tall = height.map((_, i) => !wide[i] && most(height, i));
 		// a wide window shows more notes at once, and has room for one more: the next longest writing
 		if (this.colCount >= 7) {
-			const rest = writing.map((w, i) => (wide[i] || tall[i] ? 0 : w));
+			const rest = writing.map((w, i) => (clear(wide, i) && clear(tall, i) ? w : 0));
 			rest.forEach((_, i) => most(rest, i) && (wide[i] = true));
 		}
 		for (let i = from; i < to && i < this.shown.length; i++) {
@@ -929,10 +949,22 @@ export class Board {
 		card.style.removeProperty("--yarn-ease");
 	}
 
-	/** On a wide window, how much a big note at this column and height would crowd the ones already there (px it may go lower instead). */
-	private crowding(col: number, top: number, at = this.bigAt): number {
-		if (this.colCount < 7) return 0;
-		return at.reduce((sum, b) => sum + (Math.abs(b.top - top) < 900 ? Math.max(0, 4 - Math.abs(b.col - col)) * 110 : 0), 0);
+	/**
+	 * How much a big note over these columns from this height on would crowd the big ones already there (px it may
+	 * go lower instead): much where they would touch, less the further apart they are.
+	 */
+	private crowding(col: number, over: number, top: number, at = this.bigAt): number {
+		if (this.colCount < 3) return 0;
+		return at.reduce((sum, b) => {
+			const between = Math.max(col - b.col - b.over, b.col - col - over); // columns; below 0: one above the other
+			const below = Math.max(top - b.end, b.top - top - 450);
+			if (between <= 0 && below < (between < 0 ? 120 : 0)) return sum + 900;
+			return sum + (below < 450 ? Math.max(0, 3 - Math.max(0, between)) * 110 : 0);
+		}, 0);
+	}
+	private noteBig(at: Big[], b: Big): void {
+		at.push(b);
+		if (at.length > 8) at.shift();
 	}
 
 	/**
@@ -1020,7 +1052,7 @@ export class Board {
 	 * The two neighbouring columns best for a note over both: they end early, and level, or nearly enough for
 	 * the cards at their ends to make up the difference. `rest` is what those can't. `lean`: how much later (px) each column should count as ending; `also`: any other cost of a pair.
 	 */
-	private bestPair(ends: number[], above = false, lean: number[] = [], also: (at: number) => number = () => 0): { at: number; hole: number; rest: number } {
+	private bestPair(ends: number[], above = false, lean: number[] = [], also: (at: number) => number = () => 0): Pair {
 		const loose = this.columns.map((c) => this.loose(c, above));
 		const pairs = ends.slice(1).map((end, at) => {
 			const d = ends[at] - end;
@@ -1028,7 +1060,8 @@ export class Board {
 			const hole = Math.abs(d);
 			const rest = hole < 2 ? 0 : Math.max(0, hole - this.give(loose[short], loose[long]));
 			const top = Math.max(ends[at], end);
-			return { at, hole, rest, cost: top + Math.max(lean[at] ?? 0, lean[at + 1] ?? 0) + hole / 2 + rest * 6 + also(at) + this.crowding(at + 0.5, top, above ? this.bigUp : this.bigAt) };
+			const crowd = this.crowding(at, 2, top, above ? this.bigUp : this.bigAt);
+			return { at, hole, rest, crowd, cost: top + Math.max(lean[at] ?? 0, lean[at + 1] ?? 0) + hole / 2 + rest * 6 + also(at) + crowd };
 		});
 		return pairs.reduce((a, b) => (b.cost < a.cost ? b : a));
 	}
@@ -1048,15 +1081,15 @@ export class Board {
 	 * Go through cards in order, letting a big one wait while a few others go first, until two neighbouring
 	 * columns are about level for it.
 	 */
-	private inTurn<T>(cards: T[], isWide: (c: T) => boolean, put: (c: T) => void, pair: () => { hole: number; rest: number }): void {
+	private inTurn<T>(cards: T[], isWide: (c: T) => boolean, put: (c: T) => void, pair: () => Pair): void {
 		const waiting: T[] = [];
 		let held = 0;
 		for (const c of cards) {
 			if (isWide(c)) waiting.push(c);
 			else put(c);
 			if (!waiting.length) continue;
-			const { hole, rest } = pair();
-			if ((rest === 0 && (hole <= 60 || held >= 2)) || held >= 8) {
+			const { hole, rest, crowd } = pair();
+			if ((rest === 0 && crowd < 900 && (hole <= 60 || held >= 2)) || held >= 8) {
 				put(waiting.shift()!);
 				held = 0;
 			} else held++;
@@ -1070,9 +1103,13 @@ export class Board {
 			let col = this.shortestColumn(this.columns);
 			if (this.shapes.get(id) === "tall") {
 				const end = (c: HTMLElement) => c.offsetTop + c.offsetHeight;
-				const cost = this.columns.map((c, i) => end(c) + this.crowding(i, end(c)));
+				const cost = this.columns.map((c, i) => end(c) + this.crowding(i, 1, end(c)));
 				col = this.columns[cost.indexOf(Math.min(...cost))];
-				this.bigAt.push({ col: this.columns.indexOf(col), top: end(col) });
+				const top = end(col);
+				col.appendChild(card);
+				this.fitContent(card);
+				this.noteBig(this.bigAt, { col: this.columns.indexOf(col), over: 1, top, end: top + card.offsetHeight });
+				return;
 			}
 			col.appendChild(card);
 			this.fitContent(card);
@@ -1086,12 +1123,12 @@ export class Board {
 			this.level(this.loose(short), this.loose(long), hole);
 			ends = this.columnEnds();
 		}
-		this.bigAt.push({ col: at + 0.5, top: Math.max(ends[at], ends[at + 1]) });
-		if (this.bigAt.length > 8) this.bigAt.shift();
 		const d = ends[at] - ends[at + 1];
 		a.appendChild(card);
 		if (d < 0) card.style.marginTop = -d + "px";
 		this.fitContent(card);
+		const top = Math.max(ends[at], ends[at + 1]);
+		this.noteBig(this.bigAt, { col: at, over: 2, top, end: top + card.offsetHeight });
 		// the neighbour keeps the room the note takes over it
 		const hold = el("div", "yarn-hold", b);
 		hold.style.height = card.offsetHeight + Math.max(0, d) + "px";
@@ -1288,7 +1325,10 @@ export class Board {
 			this.unseen.clear();
 			this.rendered += slice.length;
 		} finally {
-			if (gen === this.generation) this.loading = false;
+			if (gen === this.generation) {
+				this.loading = false;
+				this.placeSentinel();
+			}
 		}
 		// If the new cards didn't push the sentinel off-screen, the observer won't fire again: keep going.
 		requestAnimationFrame(() => {
@@ -1399,8 +1439,7 @@ export class Board {
 						v[long] += now[1] - was[1];
 					}
 					const top = Math.max(v[at], v[at + 1]);
-					this.bigUp.push({ col: at + 0.5, top });
-					if (this.bigUp.length > 8) this.bigUp.shift();
+					this.noteBig(this.bigUp, { col: at, over: 2, top, end: top + h });
 					for (const j of [at, at + 1]) {
 						const it = j === at ? card : el("div", "yarn-hold");
 						if (j > at) it.style.height = h + "px";
@@ -1411,7 +1450,12 @@ export class Board {
 					return;
 				}
 				let c = col ?? 0;
-				if (col === undefined) for (let j = 1; j < v.length; j++) if (room(j) > room(c)) c = j;
+				if (col === undefined) {
+					const isTall = card.classList.contains("is-tall");
+					const cost = v.map((x, j) => (isTall ? this.crowding(j, 1, x, this.bigUp) : 0) - room(j));
+					c = cost.indexOf(Math.min(...cost));
+					if (isTall) this.noteBig(this.bigUp, { col: c, over: 1, top: v[c], end: v[c] + h });
+				}
 				this.spacers[c].after(card);
 				v[c] += h + this.gap;
 			};
@@ -1473,7 +1517,7 @@ export class Board {
 			this.unseen.clear();
 			const shift = Math.max(...v.map((x, i) => x + down[i]));
 			this.spacers.forEach((sp, i) => (sp.style.height = Math.max(0, shift - v[i] - down[i]) + "px"));
-			for (const b of this.bigUp) b.top -= shift;
+			for (const b of this.bigUp) (b.top -= shift), (b.end -= shift);
 			this.scroller.scrollTop += shift;
 			this.start = from;
 		} finally {
@@ -1559,7 +1603,14 @@ export class Board {
 		});
 	}
 
+	/** The sentinel stands where the shortest column ends, so that more notes load before that comes into view. */
+	private placeSentinel(): void {
+		const ends = this.columns.length && this.rendered < this.shown.length ? this.columnEnds() : [0];
+		this.sentinel.style.transform = `translateY(${Math.min(...ends) - Math.max(...ends)}px)`;
+	}
+
 	private sentinelNear(): boolean {
+		this.placeSentinel();
 		return this.sentinel.getBoundingClientRect().top < this.scroller.getBoundingClientRect().bottom + 600;
 	}
 

@@ -72,7 +72,8 @@ if (params.get("notes") === "mixed") {
 	let seed = Number(params.get("seed") ?? 1);
 	const roll = (n: number) => Math.floor(((seed = (seed * 48271) % 2147483647) / 2147483647) * n);
 	NOTES.splice(0, NOTES.length, ...Array.from({ length: Number(params.get("count") ?? 60) }, (_, i) => {
-		const paragraphs = Array.from({ length: 1 + roll(4) }, () => Array.from({ length: 1 + roll(roll(4) ? 4 : 14) }, () => said[roll(said.length)]).join(" "));
+		const long = params.get("long") ? 5 : 0; // &long=1: nearly all of them long, as in a search for what one writes about most
+		const paragraphs = Array.from({ length: 1 + roll(4) }, () => Array.from({ length: 1 + long + roll(roll(4) ? 4 : 14) }, () => said[roll(said.length)]).join(" "));
 		const title = roll(5) ? said[roll(said.length)].split(" ").slice(0, 2 + roll(5)).join(" ") + " " + i : "Untitled " + i;
 		return { title, body: (roll(14) ? "" : "![[poplars.jpg]]\n") + paragraphs.join("\n\n") + (roll(3) ? "\n\n#Forms" : ""), style: i < 3 ? { pinned: true } : undefined };
 	}));
