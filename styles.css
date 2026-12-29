@@ -1782,6 +1782,8 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 	transform: translate(-50%, -50%) scale(0);
 }
 .yarn-fab > .yg-ripple, .yw-root .yg-ripple { z-index: 0; }
+/* What a ripple runs in: it is placed from the button's own corner, and ends at its edge. */
+:where(.yarn-icon-btn, .yarn-suggest-chip, .yarn-sheet-action, .yw-btn, .yw-seg button, .yw-open, .yw-add-scene, .yw-fab) { position: relative; overflow: clip; }
 
 /* --- label suggestions --- */
 

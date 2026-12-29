@@ -336,6 +336,10 @@ export default class YarnPlugin extends Plugin {
 				}),
 			);
 			this.registerEvent(this.app.vault.on("delete", (f) => this.forEachWeave((v) => v.file === f && v.leaf.detach())));
+			// deleted notes leave the open weaves, and restored ones come back
+			const comeAndGo = debounce(() => this.forEachWeave((v) => v.weave?.syncMissing()), 300, true);
+			this.registerEvent(this.app.vault.on("delete", comeAndGo));
+			this.registerEvent(this.app.vault.on("create", comeAndGo));
 			this.registerEvent(
 				this.app.vault.on("rename", (f, old) => {
 					this.noteRenamed(f, old);
@@ -750,7 +754,7 @@ export default class YarnPlugin extends Plugin {
 	/** What a ```weave block shows inside its note: a card that opens the board. */
 	private renderWeaveEmbed(src: string, elm: HTMLElement, ctx: MarkdownPostProcessorContext): void {
 		const model = parseWeave(src, { left: "", thread: "", right: "" });
-		const notes = allItems(model).length;
+		const notes = allItems(model).filter((it) => this.linkDest(it.link, ctx.sourcePath)).length;
 		const card = elm.createDiv({ cls: "yarn-weave-embed" });
 		setIcon(card.createDiv({ cls: "yarn-weave-embed-icon" }), WEAVE_ICON);
 		const text = card.createDiv();

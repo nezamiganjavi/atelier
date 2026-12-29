@@ -506,13 +506,10 @@ export class Weave {
 		}
 		if (links.length && this.findBox && !this.findBox.hidden) void this.loadHay();
 		if (this.busy) return links.forEach((l) => this.texts.delete(l)); // drawn again when the note is dropped
-		const cards = () => Array.from(this.root.querySelectorAll<HTMLElement>(Q(".card[data-link]")));
-		const info = (c: HTMLElement) => this.host.info(c.dataset.link as string);
-		// a note that was made or went missing since has other buttons
-		if (cards().some((c) => info(c).missing !== c.classList.contains(K("is-missing")))) this.render(false, this.place());
-		for (const c of cards()) {
+		this.syncMissing();
+		for (const c of Array.from(this.root.querySelectorAll<HTMLElement>(Q(".card[data-link]")))) {
 			if (!edited(c.dataset.link as string)) continue;
-			const { color } = info(c);
+			const { color } = this.host.info(c.dataset.link as string);
 			if (color) c.dataset.color = color;
 			else delete c.dataset.color;
 		}
@@ -978,10 +975,35 @@ export class Weave {
 	}
 	/** Whether a note is drawn on the board: a hidden one only while hidden notes are shown. */
 	private shown(it: WItem): boolean {
-		return this.showHidden || !it.hidden;
+		return (this.showHidden || !it.hidden) && !this.gone.has(it.id);
 	}
 	private hiddenCount(): number {
-		return allItems(this.state).filter((x) => x.hidden).length;
+		return allItems(this.state).filter((x) => x.hidden && !this.gone.has(x.id)).length;
+	}
+	/** Items whose note was deleted (or was never made): not on the board. They keep their place in the block, so a note that
+	 * is restored, or that Sync has yet to bring, stands where it was. Nothing is written for it. */
+	private gone = new Set<string>();
+	private missing = "";
+	private missingLinks(): Set<string> {
+		return new Set(allItems(this.state).map((x) => x.link).filter((l) => this.host.info(l).missing));
+	}
+	private findGone(): void {
+		const no = this.missingLinks();
+		this.missing = [...no].sort().join("\n");
+		this.gone.clear();
+		if (!no.size) return;
+		const beats = new Map(this.state.scenes.flatMap((sc) => sc.beats).map((b) => [b.item.id, b]));
+		for (const it of allItems(this.state)) {
+			if (!no.has(it.link)) continue;
+			// a thread note that still has side notes stays, greyed, or they would be out of sight with it
+			const b = beats.get(it.id);
+			if (!b || !this.sideItems(this.state, b).some((x) => !no.has(x.link))) this.gone.add(it.id);
+		}
+	}
+	/** Notes were made or deleted: draw the board again if that concerns any in it. */
+	syncMissing(): void {
+		if (this.busy) return; // looked at again when the note is dropped
+		if ([...this.missingLinks()].sort().join("\n") !== this.missing) this.render(true, this.place());
 	}
 	private nameOf(link: string): string {
 		return this.host.info(link).title || link.split("/").pop() || link;
@@ -1584,6 +1606,7 @@ export class Weave {
 	private render(animate: boolean, place: Spot | null = null): void {
 		const { state, board, drag } = this;
 		const ui = this.host.ui;
+		if (!this.busy) this.findGone(); // rows don't come or go while a note is carried
 		const before = animate && !this.reduced ? this.rects() : null;
 		const hide = this.sidesHidden;
 		const lanes = hide ? [] : state.lanes;
@@ -1629,7 +1652,8 @@ export class Weave {
 			const beats = sc.beats.filter((b) => this.shown(b.item));
 			if (collapsed || this.sdrag) this.foldedTitles(h, name, beats);
 			const notes = beats.reduce((n, b) => n + 1 + this.sideItems(state, b).filter((x) => this.shown(x)).length, sc.loose.filter((x) => this.shown(x)).length);
-			const hid = this.showHidden ? 0 : sc.beats.reduce((n, b) => n + (b.item.hidden ? 1 : 0) + this.sideItems(state, b).filter((x) => x.hidden).length, sc.loose.filter((x) => x.hidden).length);
+			const hiddenOne = (x: WItem) => !!x.hidden && !this.gone.has(x.id);
+			const hid = this.showHidden ? 0 : sc.beats.reduce((n, b) => n + (hiddenOne(b.item) ? 1 : 0) + this.sideItems(state, b).filter(hiddenOne).length, sc.loose.filter(hiddenOne).length);
 			el("span", "count", h, beats.length + " beats · " + notes + " notes" + (hid ? " · " + hid + " hidden" : ""));
 			const zap = el("button", "zap", h, "×");
 			zap.dataset.act = "remove-scene";
@@ -1966,6 +1990,7 @@ export class Weave {
 		let all = 0, done = 0;
 		const tally = (items: WItem[], placed: boolean) => {
 			for (const it of items) {
+				if (this.gone.has(it.id)) continue;
 				all++;
 				if (placed || it.hidden) done++;
 			}
@@ -2877,7 +2902,7 @@ export class Weave {
 	private places(): Place[] {
 		const s = this.state, ui = this.host.ui, out: Place[] = [];
 		const add = (it: WItem, where: string, under = false) => {
-			out.push({ id: it.id, link: it.link, title: this.nameOf(it.link), where, hidden: !!it.hidden || under });
+			if (!this.gone.has(it.id)) out.push({ id: it.id, link: it.link, title: this.nameOf(it.link), where, hidden: !!it.hidden || under });
 		};
 		const basket = () => s.basket.forEach((it) => add(it, "Basket"));
 		if (ui.basketPin !== "bottom") basket();
