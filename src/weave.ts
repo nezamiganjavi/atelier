@@ -350,6 +350,16 @@ function el<T extends keyof HTMLElementTagNameMap>(tag: T, cls?: string, parent?
 	return e;
 }
 
+/** What the view can hold on to while the notes change size: see `place`. */
+interface Spot {
+	seen: Array<{ at: string; y: number }>;
+	scroll: number;
+	/** What it was held by, and where that ended up (the page can be too short to put it back at its height). */
+	on?: { at: string; y: number };
+}
+const PLACES = `[data-beat], ${Q(".scene")} > ${Q(".zone-head")}, ${Q(".tray")}[data-tray]`;
+const placeKey = (e: HTMLElement): string => (e.dataset.beat ? "note:" + e.dataset.beat : e.dataset.tray ? "tray:" + e.dataset.tray : "scene:" + e.parentElement!.dataset.key);
+
 export class Weave {
 	private host: WeaveHost;
 	private root: HTMLElement;
@@ -402,6 +412,8 @@ export class Weave {
 	private raf = 0;
 	/** Watches notes that their row can stretch taller (see fillStretched). */
 	private fill: ResizeObserver | null = null;
+	/** The cards it watches. */
+	private filling = new Set<Element>();
 	private centreRo: ResizeObserver | null = null;
 	private sortedEl!: HTMLElement;
 	private narrow = false;
@@ -417,6 +429,9 @@ export class Weave {
 	private lineList: HTMLElement | null = null;
 	private marks = new Map<string, HTMLElement>();
 	private lineRaf = 0;
+	private sliding = 0;
+	/** What `place` last held on to, and where the view was scrolled to for it. */
+	private held: Spot | null = null;
 	/** The scene last gone to: the one "in view" until the reader scrolls on, also when it is too near the end to reach the top. */
 	private wentTo: string | null = null;
 	/** While a note is carried: the scene in the timeline it is over and since when, and the empty lane that has opened for it. */
@@ -474,17 +489,45 @@ export class Weave {
 		this.syncEye();
 	}
 
-	/** Forget cached note text, e.g. after notes were edited. */
-	refreshTexts(): void {
-		this.texts.clear();
-		this.hay.clear();
-		this.raws.clear();
-		if (!this.drag) this.render(false);
+	/**
+	 * Notes were edited: read those again, and show what changed on the cards where they stand. The board is not drawn
+	 * again for it, since that shows, and notes are saved every few seconds while one is being written.
+	 */
+	async refreshTexts(edited: (link: string) => boolean): Promise<void> {
+		const links = [...new Set([...this.texts.keys(), ...this.hay.keys(), ...this.raws.keys()])].filter(edited);
+		for (const l of links) {
+			this.hay.delete(l);
+			this.raws.delete(l);
+		}
+		if (links.length && this.findBox && !this.findBox.hidden) void this.loadHay();
+		if (this.busy) return links.forEach((l) => this.texts.delete(l)); // drawn again when the note is dropped
+		const cards = () => Array.from(this.root.querySelectorAll<HTMLElement>(Q(".card[data-link]")));
+		const info = (c: HTMLElement) => this.host.info(c.dataset.link as string);
+		// a note that was made or went missing since has other buttons
+		if (cards().some((c) => info(c).missing !== c.classList.contains(K("is-missing")))) this.render(false, this.place());
+		for (const c of cards()) {
+			if (!edited(c.dataset.link as string)) continue;
+			const { color } = info(c);
+			if (color) c.dataset.color = color;
+			else delete c.dataset.color;
+		}
+		const run = ++this.textRun;
+		const read = await Promise.all(links.filter((l) => this.texts.has(l)).map(async (l) => [l, await this.host.read(l).catch(() => null)] as const));
+		const fresh = read.filter((x): x is readonly [string, string] => x[1] !== null && x[1] !== this.texts.get(x[0]));
+		if (!fresh.length) return;
+		// a note was picked up meanwhile, or these were edited again: whoever draws them next reads them
+		if (run !== this.textRun || this.busy) return fresh.forEach(([l]) => this.texts.delete(l));
+		const place = this.place();
+		for (const [l, body] of fresh) this.fillText(l, body);
+		if (place) this.keepPlace(place);
+		if (fresh.some(([l]) => !this.host.info(l).title)) this.syncLine();
 	}
+	private textRun = 0;
 
 	/** Apply look and theme again after a setting changed. */
 	restyle(): void {
 		const ui = this.host.ui;
+		const place = this.place(); // before anything changes size
 		this.root.dataset.mode = this.host.isDark() ? "dark" : "light";
 		this.root.dataset.skin = liveSkin(ui.skin);
 		if (ui.showNumbers === false) this.root.dataset.nums = "off";
@@ -497,7 +540,7 @@ export class Weave {
 		if (ui.form === "snap" && ui.skin === "resonance") this.root.dataset.form = ui.form;
 		else delete this.root.dataset.form;
 		this.syncControls();
-		this.render(false);
+		this.render(false, place);
 	}
 
 	/** Side lanes can be folded away for this weave (handy on a phone); their notes stay where they are. */
@@ -623,7 +666,7 @@ export class Weave {
 				this.host.ui.density = d;
 				this.host.saveUi();
 				this.syncControls();
-				this.render(true);
+				this.render(true, this.place());
 			});
 		}
 		this.undoBtn = el("button", "btn iconic", tools);
@@ -649,7 +692,7 @@ export class Weave {
 			this.host.flags[SIDES] = hide;
 			this.host.saveUi();
 			this.syncEye();
-			this.render(true);
+			this.render(true, this.place());
 			if (hide) this.toast("Side lanes hidden. Their notes are kept");
 		});
 		const optsBtn = el("button", "btn iconic", tools);
@@ -998,7 +1041,7 @@ export class Weave {
 	private toggleShowHidden(on = !this.showHidden): void {
 		const n = this.hiddenCount();
 		this.showHidden = on && n > 0;
-		this.render(true);
+		this.render(true, this.place());
 		if (this.showHidden) this.toast(n === 1 ? "Showing 1 hidden note" : `Showing ${n} hidden notes`);
 	}
 
@@ -1261,24 +1304,14 @@ export class Weave {
 
 	// ---------- render ----------
 
-	private text(it: WItem): string {
+	private text(it: Pick<WItem, "link">): string {
 		const t = this.texts.get(it.link);
 		if (t === undefined && !this.loading.has(it.link)) {
 			this.loading.add(it.link);
 			void this.host.read(it.link).then(
 				(body) => {
 					this.loading.delete(it.link);
-					this.texts.set(it.link, body);
-					// fill it in where the card already stands, without redrawing the board
-					this.root.querySelectorAll<HTMLElement>(Q(".card")).forEach((c) => {
-						if (c.dataset.link !== it.link) return;
-						const b = c.querySelector<HTMLElement>(Q(".b"));
-						if (b) b.textContent = body;
-						c.classList.toggle(K("no-body"), !body);
-					});
-					this.root.querySelectorAll<HTMLElement>(Q(".peek-t[data-untitled]")).forEach((c) => {
-						if (c.dataset.untitled === it.link) c.textContent = this.shortName(it);
-					});
+					this.fillText(it.link, body);
 				},
 				() => this.loading.delete(it.link),
 			);
@@ -1286,8 +1319,27 @@ export class Weave {
 		return t ?? "";
 	}
 
+	/** Show a note's text where its cards already stand, without redrawing the board. */
+	private fillText(link: string, body: string): void {
+		this.texts.set(link, body);
+		this.root.querySelectorAll<HTMLElement>(Q(".card")).forEach((c) => {
+			if (c.dataset.link !== link) return;
+			const b = c.querySelector<HTMLElement>(Q(".b"));
+			if (b) b.textContent = body;
+			c.classList.toggle(K("no-body"), !body);
+			// in a stretched row the card may keep its height, and still have room for more lines now
+			if (this.filling.has(c)) {
+				this.fill?.unobserve(c);
+				this.fill?.observe(c);
+			}
+		});
+		this.root.querySelectorAll<HTMLElement>(Q(".peek-t[data-untitled]")).forEach((c) => {
+			if (c.dataset.untitled === link) c.textContent = this.shortName({ link });
+		});
+	}
+
 	/** A note in a few words, for places with room for no more: its title, or how it begins when it has none. */
-	private shortName(it: WItem): string {
+	private shortName(it: Pick<WItem, "link">): string {
 		const t = this.host.info(it.link).title;
 		if (t) return t;
 		const body = this.text(it).replace(/\s+/g, " ").trim();
@@ -1375,7 +1427,7 @@ export class Weave {
 			this.host.flags[BASKET_MIN] = !this.host.flags[BASKET_MIN];
 			this.host.saveUi();
 		}
-		this.render(true);
+		this.render(true, this.place());
 	}
 	/** Put the shelf where the pinned basket goes and fill it; without one, the basket goes in the page. */
 	private placeBasket(): void {
@@ -1420,7 +1472,59 @@ export class Weave {
 		if (!min) this.fadeEdges(this.tray(bk, items, state.scenes.length ? "Everything is placed." : "Add a scene below, then drag notes into it.", "basket"));
 	}
 
-	private render(animate: boolean): void {
+	/**
+	 * Where the reader is: what is in view from the top down (a thread note with its side notes, a scene's name, a
+	 * tray of loose notes) and how far from the top of the view each starts. Handed to `render`, the first of them
+	 * that is still there stays at that height, whatever its and the other notes' new heights.
+	 */
+	private place(): Spot | null {
+		const sc = this.scroller, h = sc.clientHeight;
+		// not scrolled since the last time: the same note again, so that switching back and forth ends where it began
+		if (this.held && this.isAt(this.held)) return this.held;
+		const seen: Spot["seen"] = [];
+		let cut: Spot["seen"][number] | null = null; // begins above the view
+		for (const e of Array.from(this.board.querySelectorAll<HTMLElement>(PLACES))) {
+			const y = this.topOf(e) - sc.scrollTop;
+			if (y >= h) break;
+			if (y + e.offsetHeight <= 0) continue;
+			if (y >= -4) seen.push({ at: placeKey(e), y });
+			else if (e.dataset.beat) cut = { at: placeKey(e), y };
+		}
+		// loose notes only when there is nothing of the thread to go by: their tray changes height itself
+		seen.sort((a, b) => Number(a.at.startsWith("tray:")) - Number(b.at.startsWith("tray:")) || a.y - b.y);
+		// a note that fills most of the view is the one being read, though its beginning is out of sight
+		if (cut) seen.splice(!seen.length || seen[0].y > h / 2 ? 0 : seen.length, 0, cut);
+		return seen.length ? { seen, scroll: sc.scrollTop } : null;
+	}
+	/** The view hasn't been scrolled, nor the page changed above it, since this place was held. */
+	private isAt(p: Spot): boolean {
+		const sc = this.scroller;
+		if (!p.on || Math.abs(p.scroll - sc.scrollTop) >= 2) return false;
+		const e = Array.from(this.board.querySelectorAll<HTMLElement>(PLACES)).find((x) => placeKey(x) === p.on!.at);
+		return !!e && Math.abs(this.topOf(e) - sc.scrollTop - p.on.y) < 2;
+	}
+	/** How far down the page an element starts (its place in the layout, also while it slides). */
+	private topOf(e: HTMLElement): number {
+		let y = 0;
+		for (let n: HTMLElement | null = e; n && n !== this.scroller; n = n.offsetParent as HTMLElement | null) {
+			if (!this.scroller.contains(n)) return y - this.scroller.offsetTop;
+			y += n.offsetTop;
+		}
+		return y;
+	}
+	private keepPlace(place: Spot): void {
+		const now = new Map(Array.from(this.board.querySelectorAll<HTMLElement>(PLACES), (e) => [placeKey(e), e]));
+		const same = place.seen.find((p) => now.has(p.at));
+		if (!same) return;
+		const e = now.get(same.at)!;
+		// of a note that began above the view, at least its last lines stay in it
+		const y = same.y < -4 ? Math.max(same.y, Math.min(0, 60 - e.offsetHeight)) : same.y;
+		this.scroller.scrollTop = this.topOf(e) - y;
+		const scroll = this.scroller.scrollTop;
+		this.held = { ...place, scroll, on: { at: same.at, y: this.topOf(e) - scroll } };
+	}
+
+	private render(animate: boolean, place: Spot | null = null): void {
 		const { state, board, drag } = this;
 		const ui = this.host.ui;
 		const before = animate && !this.reduced ? this.rects() : null;
@@ -1528,6 +1632,12 @@ export class Weave {
 		}
 		if (this.scroller.scrollTop !== scrollAt) this.scroller.scrollTop = scrollAt;
 		this.centre();
+		if (place) {
+			this.keepPlace(place);
+			// the layout may still settle a frame later
+			const { held } = this;
+			requestAnimationFrame(() => held && held === this.held && Math.abs(this.scroller.scrollTop - held.scroll) < 2 && this.keepPlace(held));
+		}
 		this.syncLine();
 
 		if (before) this.flip(before);
@@ -1887,6 +1997,7 @@ export class Weave {
 	 * ResizeObserver reads card sizes after layout, so nothing is measured while the board is being built. */
 	private fillStretched(rows: HTMLElement[]): void {
 		this.fill?.disconnect();
+		this.filling.clear();
 		if ((!["snap", "default"].includes(this.root.dataset.skin ?? "") && this.root.dataset.form !== "snap") || this.host.ui.density !== "peek" || !rows.length) return;
 		this.fill ??= new ResizeObserver((entries) => {
 			let lh = 0;
@@ -1908,7 +2019,9 @@ export class Weave {
 		for (const r of rows) {
 			for (const cell of Array.from(r.children)) {
 				const card = cell.classList.contains(K("mid")) ? cell.firstElementChild : cell.lastElementChild;
-				if (card) this.fill.observe(card);
+				if (!card) continue;
+				this.fill.observe(card);
+				this.filling.add(card);
 			}
 		}
 	}
@@ -1937,6 +2050,10 @@ export class Weave {
 			delta.set(e, [a.left - b.left, a.top - b.top]);
 		}
 		const moved: HTMLElement[] = [];
+		// notes on the way reach past the edge of their scene: no scrollbar for that, it would change every height
+		this.root.classList.add(K("is-sliding"));
+		window.clearTimeout(this.sliding);
+		this.sliding = window.setTimeout(() => this.root.classList.remove(K("is-sliding")), ms + 70);
 		delta.forEach(([dx, dy], e) => {
 			// a note inside a scene or basket that slides is carried along by it
 			const zone = e.dataset.key ? null : e.closest<HTMLElement>("[data-key]");

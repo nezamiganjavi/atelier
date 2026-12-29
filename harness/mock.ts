@@ -66,6 +66,18 @@ const count = Number(params.get("count") ?? 60);
 const look = params.get("look") === "default";
 if (params.get("notes") === "look") NOTES.splice(0, NOTES.length, ...LOOK_NOTES);
 if (params.get("notes") === "plain") NOTES.splice(0, NOTES.length, ...PLAIN_NOTES);
+// ?notes=mixed: notes of every length, no two the same, put together from the plain ones
+if (params.get("notes") === "mixed") {
+	const said = PLAIN_NOTES.flatMap((n) => n.body.split(/\n+|(?<=[.?!]) /)).filter((t) => t.length > 12 && !/^(!|#|- )/.test(t));
+	let seed = Number(params.get("seed") ?? 1);
+	const roll = (n: number) => Math.floor(((seed = (seed * 48271) % 2147483647) / 2147483647) * n);
+	NOTES.splice(0, NOTES.length, ...Array.from({ length: Number(params.get("count") ?? 60) }, (_, i) => {
+		const long = params.get("long") ? 5 : 0; // &long=1: nearly all of them long, as in a search for what one writes about most
+		const paragraphs = Array.from({ length: 1 + roll(4) }, () => Array.from({ length: 1 + long + roll(roll(4) ? 4 : 14) }, () => said[roll(said.length)]).join(" "));
+		const title = roll(5) ? said[roll(said.length)].split(" ").slice(0, 2 + roll(5)).join(" ") + " " + i : "Untitled " + i;
+		return { title, body: (roll(14) ? "" : "![[poplars.jpg]]\n") + paragraphs.join("\n\n") + (roll(3) ? "\n\n#Forms" : ""), style: i < 3 ? { pinned: true } : undefined };
+	}));
+}
 // ?big=3,7 marks those notes big; ?pinpic=1 gives the first note a picture
 for (const i of (params.get("big") ?? "").split(",").filter(Boolean)) NOTES[Number(i)].style = { ...NOTES[Number(i)].style, big: true };
 if (params.get("pinpic")) NOTES[0].body = "![[poplars.jpg]]\n" + NOTES[0].body;
@@ -119,6 +131,7 @@ const host: BoardHost = {
 	// ?sync=synced|syncing|paused|error|disconnected; window.sync = "…" then board.updateSync() changes it live.
 	look: look ? { card: 250, maxCard: 360, gap: 16, tagRow: true, panel: true } : null,
 	syncStatus: () => (window as any).sync ?? params.get("sync"),
+	openSync: () => log("open sync activity"),
 	bottomInset: () => Number(params.get("inset") ?? 0),
 };
 

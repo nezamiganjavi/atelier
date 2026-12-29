@@ -132,6 +132,25 @@
 	border: 1.5px solid var(--yarn-sync);
 }
 
+/* A tap opens the Sync log. The search field ends sooner to make room for it, so the dot looks the same and no tap is taken from anything else. */
+.yarn-root .yarn-sync-dot.is-tappable {
+	position: relative;
+	margin-left: 30px;
+	pointer-events: auto;
+	cursor: pointer;
+	transition: background-color 300ms ease, scale 160ms ease;
+}
+
+.yarn-sync-dot.is-tappable::after {
+	content: "";
+	position: absolute;
+	inset: -19px 0 -19px -30px;
+}
+
+.yarn-sync-dot.is-tappable:active {
+	scale: 1.5;
+}
+
 @keyframes yarn-sync-breathe {
 	50% {
 		opacity: 0.4;
@@ -1265,6 +1284,7 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 .yw-root .yw-loose.yw-is-target .yw-loose-head, .yw-root .yw-loose.yw-is-target .yw-tray { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .yw-root .yw-loose-head .yw-chev { pointer-events: none; display: inline-flex; align-items: center; justify-content: center; }
 .yw-root .yw-loom { overflow-x: auto; overflow-y: hidden; padding: 8px 8px 4px; margin: -8px -8px 0; }
+.yw-root.yw-is-sliding .yw-loom { overflow-x: hidden; }
 .yw-root .yw-lanes, .yw-root .yw-row { display: grid; grid-template-columns: var(--cols); column-gap: var(--gap); }
 .yw-root .yw-lane-name { min-width: 0; width: 100%; box-sizing: border-box; border: 0; background: transparent; border-radius: 6px; padding: 3px 2px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; text-align: center; text-overflow: ellipsis; }
 .yw-root .yw-rows { display: flex; flex-direction: column; padding: 4px 0; min-height: 56px; }
@@ -2004,6 +2024,7 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 .yarn-root.yg .yarn-chrome-btn { background: var(--yg-surface); box-shadow: var(--yg-raised); }
 /* the fullscreen button is a visible key here, so the dot keeps clear of its edge */
 .yarn-root.yg .yarn-sync-dot { margin: 0 3px; }
+.yarn-root.yg .yarn-sync-dot.is-tappable { margin-left: 25px; }
 .yarn-root.yg .yarn-search-clear { margin-right: -2px; color: var(--yg-ink-3); }
 @media (hover: hover) {
 	.yarn-root.yg .yarn-icon-btn:hover { background: var(--yg-surface); color: var(--yg-ink); }
@@ -3122,6 +3143,10 @@ body.is-phone .workspace-leaf-content.yd-view, body.is-phone .yd-view > .view-he
 .yarn-root.yd .is-title .yarn-card-title { font-weight: var(--yd-name-w); font-size: var(--yd-short-s); line-height: 1.22; letter-spacing: -.01em; text-wrap: balance; }
 .yarn-root.yd .is-brief .yarn-card-title { font-size: var(--yd-brief-s); line-height: 1.2; letter-spacing: -.01em; margin-bottom: 4px; }
 .yarn-hold { flex: none; }
+/* a little room at the foot of a note, so that the columns above a big one end level */
+.yarn-card.is-eased .yarn-card-body::after { content: ""; display: block; height: var(--yarn-ease); }
+.yarn-card.is-eased .yarn-card-body:has(> .yarn-card-tags)::after { display: none; }
+.yarn-card.is-eased .yarn-card-tags { padding-top: var(--yarn-ease); }
 .yarn-root.yd .yarn-column > .yarn-card.is-big { width: calc(200% + var(--yarn-gap)); }
 .yarn-root.yd .yarn-measure > .yarn-card.is-big { width: 100%; }
 .yarn-root.yd .yarn-card.is-big .yarn-card-body { padding: var(--yd-big-pad); display: block; }

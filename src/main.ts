@@ -28,7 +28,7 @@ import {
 import { Board, BoardHost, BoardLook, BoardState, NoteRef, NoteStyle, SearchTiming } from "./board";
 import { FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
-import { readSyncStatus, watchSyncStatus } from "./syncstatus";
+import { openSyncLog, readSyncStatus, watchSyncStatus } from "./syncstatus";
 import { NativePlus } from "./nativeplus";
 import { FileListWeaves } from "./filelist";
 import { FreshNote } from "./freshnote";
@@ -307,7 +307,16 @@ export default class YarnPlugin extends Plugin {
 			this.registerEvent(this.app.vault.on("delete", refresh));
 			this.registerEvent(this.app.vault.on("rename", refresh));
 			this.registerEvent(this.app.vault.on("modify", refresh));
-			const weaveTexts = debounce(() => this.forEachWeave((v) => v.weave?.refreshTexts()), 1500, true);
+			const edited = new Set<string>();
+			const weaveTexts = debounce(
+				() => {
+					const paths = new Set(edited);
+					edited.clear();
+					this.forEachWeave((v) => v.notesEdited(paths));
+				},
+				1500,
+				true,
+			);
 			this.registerEvent(
 				this.app.vault.on("modify", (f) => {
 					let own = false;
@@ -317,6 +326,7 @@ export default class YarnPlugin extends Plugin {
 							v.sourceChanged();
 						}
 					});
+					edited.add(f.path);
 					if (!own) weaveTexts();
 				}),
 			);
@@ -1139,6 +1149,7 @@ class YarnView extends ItemView {
 			bottomInset: () => p.bottomInset() + p.statusBarLift(this.contentEl),
 			// Desktop has Obsidian's own icon in the status bar; on phones and tablets it is tucked in the sidebar.
 			syncStatus: () => (Platform.isMobile ? readSyncStatus(this.app) : null),
+			openSync: () => openSyncLog(this.app),
 			index: p.searchIndex,
 			get look() {
 				return p.settings.globalTheme === "default" ? DEFAULT_LOOK : null;
@@ -1270,6 +1281,14 @@ class WeaveView extends ItemView {
 
 	private dest(link: string): TFile | null {
 		return this.file ? this.plugin.linkDest(link, this.file.path) : null;
+	}
+
+	/** Notes at these paths were changed. */
+	notesEdited(paths: Set<string>): void {
+		void this.weave?.refreshTexts((link) => {
+			const d = this.dest(link);
+			return !!d && paths.has(d.path);
+		});
 	}
 
 	/** Read the note and bring its weave in step with its links. Returns the model and whether the block needs rewriting. */
