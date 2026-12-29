@@ -113,6 +113,8 @@ interface YarnSettings {
 	defaultType: "book" | "cozy";
 	/** Default: what lies above the pinned notes when none has a picture: "yarn" (its paintings), "none", or "folder:" and a path. */
 	pinPicture: string;
+	/** Default: big notes on phones too. Of its own, since settings may be synced with a computer. */
+	bigOnPhone: boolean;
 	/** Resonance: the colour of its light. */
 	resonancePalette: "aura" | "tide" | "ember" | "meadow";
 	/** The shade of pressed-in shapes in Resonance: in the hue of the palette, or plain grey. */
@@ -141,7 +143,7 @@ interface YarnSettings {
 }
 
 /** The Default theme's board: roomier cards that fill the width, and the row of tags. */
-const DEFAULT_LOOK: BoardLook = { card: 250, maxCard: 360, gap: 16, tagRow: true, panel: true };
+const DEFAULT_LOOK: BoardLook = { card: 250, maxCard: 360, gap: 16, tagRow: true, panel: true, big: true };
 
 const DEFAULTS: YarnSettings = {
 	openOnStartup: true,
@@ -160,6 +162,7 @@ const DEFAULTS: YarnSettings = {
 	globalTheme: "basic",
 	defaultType: "book",
 	pinPicture: "yarn",
+	bigOnPhone: false,
 	resonancePalette: "aura",
 	resonanceShade: "colour",
 	resonanceRest: true,
@@ -1152,7 +1155,7 @@ class YarnView extends ItemView {
 			openSync: () => openSyncLog(this.app),
 			index: p.searchIndex,
 			get look() {
-				return p.settings.globalTheme === "default" ? DEFAULT_LOOK : null;
+				return p.settings.globalTheme === "default" ? { ...DEFAULT_LOOK, big: !Platform.isPhone || p.settings.bigOnPhone } : null;
 			},
 		};
 		this.contentEl.empty();
@@ -1737,6 +1740,16 @@ class YarnSettingTab extends PluginSettingTab {
 						this.plugin.forEachView((view) => view.board?.relook());
 					});
 				});
+			new Setting(containerEl)
+				.setName("Big notes on phones")
+				.setDesc("For the Default theme. Sets some of your longer notes larger on phones, as on a computer. Computers and tablets always have them.")
+				.addToggle((t) =>
+					t.setValue(s.bigOnPhone).onChange(async (v) => {
+						s.bigOnPhone = v;
+						await save(false);
+						this.plugin.forEachView((view) => view.board?.relook());
+					}),
+				);
 		}
 		if (s.globalTheme === "resonance") {
 			new Setting(containerEl)

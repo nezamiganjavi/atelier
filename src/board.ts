@@ -84,8 +84,10 @@ export interface BoardLook {
 	gap: number;
 	/** Every tag with its number of notes, in a row beside the search bar (under it on a phone). */
 	tagRow: boolean;
-	/** Pinned notes share one panel at the top left, and now and then a note is big: long writing two columns wide, one with a picture tall. */
+	/** Pinned notes share one panel at the top left. */
 	panel: boolean;
+	/** Now and then a note is big: long writing two columns wide, one with a picture tall. */
+	big: boolean;
 }
 
 /** How long one search took, for the timing report. */
@@ -893,7 +895,7 @@ export class Board {
 	 * screen has some. New notes at the top change little further down.
 	 */
 	private async markBig(from: number, to: number): Promise<void> {
-		if (!this.host.look?.panel || this.colCount < 2) return this.shapes.clear();
+		if (!this.host.look?.big || this.colCount < 2) return this.shapes.clear();
 		const cols = this.colCount;
 		/** The least steps in the list between two wide notes, two tall ones, and any two. Most big notes are wide. */
 		const [wideBy, tallBy, apart] = cols >= 7 ? [6, 14, 4] : [7, 16, 3];
@@ -2128,7 +2130,7 @@ export class Board {
 			this.closeSheet();
 			void this.togglePin(id);
 		});
-		if (this.host.look?.panel) {
+		if (this.host.look?.big) {
 			const big = current().big ?? this.shapes.has(id);
 			const bigBtn = el("button", "yarn-sheet-action", actions);
 			this.host.icon(el("span", "yarn-sheet-action-icon", bigBtn), big ? "minimize-2" : "maximize-2");
