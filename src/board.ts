@@ -895,8 +895,9 @@ export class Board {
 	private async markBig(from: number, to: number): Promise<void> {
 		if (!this.host.look?.panel || this.colCount < 2) return this.shapes.clear();
 		const cols = this.colCount;
-		/** The least steps in the list between two big notes: of the same kind, and of any kind. */
-		const [reach, apart] = cols >= 7 ? [10, 5] : [12, Math.max(3, cols)];
+		/** The least steps in the list between two wide notes, two tall ones, and any two. Most big notes are wide. */
+		const [wideBy, tallBy, apart] = cols >= 7 ? [6, 14, 4] : [7, 16, 3];
+		const reach = Math.max(wideBy, tallBy);
 		const first = Math.max(this.pinnedCount, from - 5 * reach);
 		const near = this.shown.slice(first, to + 5 * reach);
 		const picture: boolean[] = [];
@@ -910,14 +911,14 @@ export class Board {
 		const wide = near.map((n, i) => !picture[i] && !!this.styleOf(n.id).big), tall = near.map(() => false);
 		const taken = (big: boolean[], at: number, by: number) => big.slice(Math.max(0, at - by + 1), at + by).some(Boolean);
 		// the most first, then the next that is far enough from those, until no stretch of the list is without
-		const choose = (big: boolean[], much: number[]) =>
+		const choose = (big: boolean[], much: number[], by: number) =>
 			much
 				.map((w, i) => ({ w, i, id: near[i].id }))
 				.filter((x) => x.w > 0)
 				.sort((a, b) => b.w - a.w || (a.id < b.id ? -1 : 1))
-				.forEach(({ i }) => !taken(big, i, reach) && !taken(wide, i, apart) && !taken(tall, i, apart) && (big[i] = true));
-		choose(wide, writing);
-		choose(tall, writing.map((w, i) => (picture[i] ? 1e6 : w)));
+				.forEach(({ i }) => !taken(big, i, by) && !taken(wide, i, apart) && !taken(tall, i, apart) && (big[i] = true));
+		choose(wide, writing, wideBy);
+		choose(tall, writing.map((w, i) => (picture[i] ? 1e6 : w)), tallBy);
 		for (let i = from; i < to && i < this.shown.length; i++) {
 			const { id } = this.shown[i];
 			const at = i - first;
