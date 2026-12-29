@@ -2741,6 +2741,7 @@ body.is-phone .yarn-sheet-over .cm-sizer, body.is-phone .yarn-sheet-over .markdo
 /* An empty side lane is a thin strip with its name written down it. It opens when a note is carried to it. */
 .yw-root .yw-loom { position: relative; --strip-t: 8px; --strip-b: 8px; }
 .yw-root .yw-lanes, .yw-root .yw-row { transition: grid-template-columns 170ms cubic-bezier(.2, .9, .25, 1); }
+.yw-root.yw-is-drawing .yw-lanes, .yw-root.yw-is-drawing .yw-row { transition: none; }
 .yw-root .yw-lane-head { min-width: 0; min-height: 21px; display: flex; }
 .yw-root .yw-lane-head.yw-thin:not(.yw-naming) .yw-lane-name { visibility: hidden; }
 .yw-root button.yw-strip {

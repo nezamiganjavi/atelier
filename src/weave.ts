@@ -1542,6 +1542,8 @@ export class Weave {
 		// Where the page is scrolled to. The board is emptied and built again below; if anything makes the
 		// browser lay the page out while it is half built, the view is thrown to the top, so it is put back after.
 		const scrollAt = this.scroller.scrollTop;
+		// The columns are new here, and get their widths in two steps (see centre): not a change to slide through.
+		this.root.classList.add(K("is-drawing"));
 		board.replaceChildren();
 
 		const total = state.basket.length + state.scenes.reduce((n, sc) => n + sc.loose.length + sc.beats.length, 0);
@@ -1630,8 +1632,10 @@ export class Weave {
 			const at = this.trayScroll.get(t.dataset.tray || "");
 			if (at) [t.scrollLeft, t.scrollTop] = at;
 		}
+		this.centre(); // first, as it changes how long the page is
 		if (this.scroller.scrollTop !== scrollAt) this.scroller.scrollTop = scrollAt;
-		this.centre();
+		board.getBoundingClientRect(); // settle the columns while nothing slides
+		this.root.classList.remove(K("is-drawing"));
 		if (place) {
 			this.keepPlace(place);
 			// the layout may still settle a frame later
