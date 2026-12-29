@@ -672,7 +672,7 @@ body.yarn-chrome-hidden .mobile-navbar {
 	display: none !important;
 }
 
-body.yarn-chrome-hidden .workspace-leaf-content[data-type="yarn-view"] > .view-header {
+body.yarn-bare .workspace-leaf-content[data-type="yarn-view"] > .view-header {
 	display: none;
 }
 
@@ -680,7 +680,7 @@ body.yarn-chrome-hidden .yarn-root .yarn-header {
 	padding-top: calc(10px + var(--yarn-safe-top, 0px));
 }
 
-body.yarn-chrome-hidden .workspace-leaf-content[data-type="yarn-weave"] > .view-header {
+body.yarn-bare .workspace-leaf-content[data-type="yarn-weave"] > .view-header {
 	display: none;
 }
 
@@ -2034,8 +2034,8 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 .yarn-root.yg .yarn-search-clear:active { box-shadow: none; background: var(--yg-sunk); }
 /* Fullscreen: the header grows by the status-bar inset, and the header floats over the list in this theme,
    so the list has to start lower by the same amount or the first section label hides under it. */
-body.yarn-chrome-hidden .yarn-root.yg .yarn-scroller { padding-top: calc(64px + var(--yarn-safe-top, 0px)); }
-body.yarn-chrome-hidden .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc(78px + var(--yarn-safe-top, 0px)); }
+body.yarn-bare .yarn-root.yg .yarn-scroller { padding-top: calc(64px + var(--yarn-safe-top, 0px)); }
+body.yarn-bare .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc(78px + var(--yarn-safe-top, 0px)); }
 
 .yarn-root.yg .yarn-section-label {
 	display: block; margin: 0; padding: 6px 4px 9px; border-radius: 0; background: none; box-shadow: none;
