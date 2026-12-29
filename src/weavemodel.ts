@@ -54,12 +54,38 @@ const uid = (p: string) => p + (++seq).toString(36) + Date.now().toString(36);
 export const newItem = (link: string): WItem => ({ id: uid("n"), link });
 export const newScene = (name: string): WScene => ({ id: uid("s"), name, loose: [], beats: [] });
 export const newLane = (name: string, side: "L" | "R"): WLane => ({ id: uid("l"), name, side });
-const names = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
+
+// ---------- lane names ----------
+// The block lists the lanes with commas between them, and names a side note's lane in brackets before its link. That
+// name is all that says which lane it is in, so no two lanes have the same one.
+
+/** A list of names with commas between them. A comma in a name is written with a backslash before it, as is a backslash. */
+const names = (s: string) => (s.match(/(?:\\.|[^,])+/g) ?? []).map((x) => x.replace(/\\([\\,])/g, "$1").trim()).filter(Boolean);
+const listed = (name: string) => name.replace(/[\\,]/g, "\\$&");
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Up to 1.5.5 commas went missing from the list, and brackets from the side notes. */
+const older = (name: string) => name.replace(/[(),]/g, " ").replace(/\s+/g, " ");
+
+/** The name as a lane can have it: numbered if another of these lanes has it already, and without what would read as a link. */
+export function laneName(name: string, others: WLane[]): string {
+	const base = name.replace(/\[\[|\]\]/g, "").replace(/\s+/g, " ").trim() || "Lane";
+	let v = base;
+	for (let n = 2; others.some((l) => sameName(l.name, v)); n++) v = `${base} ${n}`;
+	return v;
+}
+
+/** Lanes by these names. A name that comes twice on one side is one lane: the notes of both stand in the first. */
+function lanesOf(left: string[], right: string[]): WLane[] {
+	const out: WLane[] = [];
+	for (const [side, all] of [["L", left], ["R", right]] as const)
+		for (const n of all) if (!out.some((l) => l.side === side && sameName(l.name, n))) out.push(newLane(laneName(n, out), side));
+	return out;
+}
 
 export function emptyWeave(d: WeaveDefaults): WeaveModel {
 	return {
 		thread: d.thread.trim() || "Thread",
-		lanes: [...names(d.left).map((n) => newLane(n, "L")), ...names(d.right).map((n) => newLane(n, "R"))],
+		lanes: lanesOf(names(d.left), names(d.right)),
 		basket: [],
 		scenes: [],
 	};
@@ -127,6 +153,7 @@ const first = (s: string) => {
 export function parseWeave(body: string, d: WeaveDefaults): WeaveModel {
 	const m: WeaveModel = { thread: "", lanes: [], basket: [], scenes: [] };
 	let sawLanes = false;
+	const left: string[] = [], right: string[] = [];
 	let scene: WScene | null = null;
 	let beat: WBeat | null = null;
 	for (const raw of body.split(/\r?\n/)) {
@@ -135,7 +162,8 @@ export function parseWeave(body: string, d: WeaveDefaults): WeaveModel {
 		if (head && !scene && !m.basket.length) {
 			const key = head[1].toLowerCase();
 			if (key === "thread") m.thread = head[2].trim();
-			else for (const n of names(head[2])) m.lanes.push(newLane(n, key === "left" ? "L" : "R"));
+			else (key === "left" ? left : right).push(...names(head[2]));
+			m.lanes = lanesOf(left, right); // these lines come before any side note
 			sawLanes = true;
 			continue;
 		}
@@ -160,11 +188,12 @@ export function parseWeave(body: string, d: WeaveDefaults): WeaveModel {
 		const item = newItem(link);
 		if (/\]\][ \t]*\(hidden\)\s*$/i.test(raw)) item.hidden = true;
 		const indented = /^\s+/.test(raw);
-		const lane = /^\s*[-*+]\s+\(([^)]*)\)/.exec(raw);
+		const lane = /^\s*[-*+]\s+\((.*?)\)\s*\[\[/.exec(raw) ?? /^\s*[-*+]\s+\(([^)]*)\)/.exec(raw);
 		if (/^\s*(?:[-*+]\s+)?~/.test(raw) || !scene) (scene ? scene.loose : m.basket).push(item);
 		else if (indented && beat && lane) {
 			const name = lane[1].trim();
-			let l = m.lanes.find((x) => x.name.toLowerCase() === name.toLowerCase());
+			let l = m.lanes.find((x) => sameName(x.name, name));
+			if (!l && (l = m.lanes.find((x) => sameName(older(x.name), older(name)))) && name.includes(",")) l.name = name; // the list lost its comma
 			if (!l) m.lanes.push((l = newLane(name || "Lane", "R")));
 			(beat.sides[l.id] = beat.sides[l.id] ?? []).push(item);
 		} else if (indented && beat) scene.loose.push(item);
@@ -196,7 +225,7 @@ export function proposeId(title: string, taken: (id: string) => boolean): string
 
 export function serializeWeave(m: WeaveModel): string {
 	const l = (it: WItem) => `[[${it.link}]]` + (it.hidden ? " (hidden)" : "");
-	const list = (side: "L" | "R") => m.lanes.filter((x) => x.side === side).map((x) => x.name.replace(/,/g, " ")).join(", ");
+	const list = (side: "L" | "R") => m.lanes.filter((x) => x.side === side).map((x) => listed(x.name)).join(", ");
 	const out = [`left: ${list("L")}`, `thread: ${m.thread}`, `right: ${list("R")}`];
 	out.push(...(m.extra ?? []));
 	for (const it of m.basket) out.push(`~ ${l(it)}`);
@@ -206,7 +235,7 @@ export function serializeWeave(m: WeaveModel): string {
 		out.push(...(sc.extra ?? []));
 		for (const b of sc.beats) {
 			out.push(`- ${l(b.item)}`);
-			for (const lane of m.lanes) for (const it of b.sides[lane.id] ?? []) out.push(`    - (${lane.name.replace(/[()]/g, "")}) ${l(it)}`);
+			for (const lane of m.lanes) for (const it of b.sides[lane.id] ?? []) out.push(`    - (${lane.name}) ${l(it)}`);
 		}
 		for (const it of sc.loose) out.push(`~ ${l(it)}`);
 	}
@@ -271,7 +300,16 @@ export function seedWeave(text: string, links: FoundLink[], keyOf: (link: string
 	const lines = text.split(/\r?\n/);
 	const sceneAt: Array<string | null> = [];
 	let current: string | null = null;
-	for (const line of lines) {
+	// the note's properties and its code blocks name no scenes
+	const body = lines[0]?.trim() === "---" ? lines.indexOf("---", 1) + 1 : 0;
+	let fence = false;
+	for (const [i, line] of lines.entries()) {
+		const mark = /^\s*(```|~~~)/.test(line);
+		if (mark) fence = !fence;
+		if (mark || fence || i < body) {
+			sceneAt.push(current);
+			continue;
+		}
 		const h = /^\s*(#{1,6})\s+(.*)$/.exec(line);
 		const label = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?\**([^[\]:*]{1,80}?)\**\s*:\**\s*(.*)$/.exec(line);
 		if (h) current = h[1].length === 1 ? null : h[2].trim(); // an H1 is the note's title, not a scene
@@ -298,6 +336,24 @@ export function seedWeave(text: string, links: FoundLink[], keyOf: (link: string
 		sc.beats.push({ item: newItem(f.link), sides: {} });
 	}
 	return m;
+}
+
+/**
+ * The block with new links for renamed notes, or null if it needs none. `to` gives the link the note's own text now has
+ * for the note that a link in the block meant.
+ */
+export function relinkBlock(text: string, d: WeaveDefaults, to: (link: string) => string | null): string | null {
+	const block = findBlock(text);
+	if (!block) return null;
+	const m = parseWeave(block.body, d);
+	let changed = false;
+	for (const it of allItems(m)) {
+		const link = to(it.link);
+		if (!link || link === it.link) continue;
+		it.link = link;
+		changed = true;
+	}
+	return changed ? replaceBlock(text, serializeWeave(m)) : null;
 }
 
 // ---------- snipping a note out of the weave ----------

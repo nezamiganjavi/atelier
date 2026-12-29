@@ -14,6 +14,7 @@ import {
 	ViewStateResult,
 	WorkspaceLeaf,
 	Editor,
+	EditorPosition,
 	TFolder,
 	debounce,
 	getFrontMatterInfo,
@@ -37,7 +38,7 @@ import { FAB_PRESETS, colorById } from "./palette";
 import { buildPreview, isPlaceholderTitle } from "./preview";
 import { WEAVE_SKINS, Weave, WeaveHost, WeaveSpot, WeaveUi, Written, liveSkin } from "./weave";
 import { attachFeel, openFrom } from "./feel";
-import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
+import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, relinkBlock, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
 import { NotePicker, TaggedPicker } from "./pickers";
 import { PAINTINGS, ofTheDay } from "./pictures";
 
@@ -56,6 +57,8 @@ const BIG_KEY = "card-big";
 /** On a weave's note: its ID, and the tag notes were last added from. */
 const WEAVE_ID_KEY = "weave-id";
 const WEAVE_TAG_KEY = "weave-tag";
+/** Where this device keeps which notes were renamed (see noteRenamed). */
+const RENAMES = "yarn-renamed-notes";
 const CHROME_CLASS = "yarn-chrome-hidden";
 /** No header above boards and weaves, whichever tab is active: they must not change height when their tab is opened. */
 const BARE_CLASS = "yarn-bare";
@@ -196,12 +199,8 @@ export default class YarnPlugin extends Plugin {
 	floating: FloatWindow | null = null;
 
 	async onload(): Promise<void> {
-		this.settings = Object.assign({}, DEFAULTS, await this.loadData());
-		delete (this.settings as { layout?: string }).layout; // up to 1.3.0 the board could also be a list
-		this.settings.weave = Object.assign({}, DEFAULTS.weave, this.settings.weave);
-		// Yarn, Indigo and Quiet are archived: a weave that was set to one of them is drawn in Snap.
-		this.settings.weave.skin = liveSkin(this.settings.weave.skin);
-		this.settings.weaveFlags = this.settings.weaveFlags ?? {};
+		this.settings = this.settingsFrom(await this.loadData());
+		this.loadRenames();
 
 		this.registerView(VIEW_TYPE, (leaf) => new YarnView(leaf, this));
 		addIcon(ICON, ICON_SVG);
@@ -228,14 +227,14 @@ export default class YarnPlugin extends Plugin {
 			name: "Pull thread (move selection to a new note)",
 			icon: PULL_ICON,
 			editorCheckCallback: (checking, editor, ctx) => {
-				if (!editor.getSelection().trim()) return false;
+				if (!selections(editor).length) return false;
 				if (!checking) void this.pullThread(editor, ctx.file);
 				return true;
 			},
 		});
 		this.registerEvent(
 			this.app.workspace.on("editor-menu", (menu: Menu, editor: Editor, info) => {
-				if (!editor.getSelection().trim()) return;
+				if (!selections(editor).length) return;
 				menu.addItem((i) => i.setTitle("Pull thread").setIcon(PULL_ICON).setSection("selection").onClick(() => void this.pullThread(editor, info.file)));
 			}),
 		);
@@ -313,6 +312,16 @@ export default class YarnPlugin extends Plugin {
 			this.registerEvent(this.app.vault.on("rename", refresh));
 			this.registerEvent(this.app.vault.on("modify", refresh));
 			const edited = new Set<string>();
+			const relinked = new Set<TFile>();
+			const fixWeaves = debounce(
+				() => {
+					const files = [...relinked];
+					relinked.clear();
+					for (const f of files) void this.fixWeave(f).catch((e) => console.error("Yarn: could not update the weave in", f.path, e));
+				},
+				600,
+				true,
+			);
 			const weaveTexts = debounce(
 				() => {
 					const paths = new Set(edited);
@@ -333,13 +342,23 @@ export default class YarnPlugin extends Plugin {
 					});
 					edited.add(f.path);
 					if (!own) weaveTexts();
+					if (!own && this.renames.size && f instanceof TFile && f.extension === "md") {
+						relinked.add(f);
+						fixWeaves();
+					}
 				}),
 			);
 			this.registerEvent(this.app.vault.on("delete", (f) => this.forEachWeave((v) => v.file === f && v.leaf.detach())));
+			// deleted notes leave the open weaves, and restored ones come back
+			const comeAndGo = debounce(() => this.forEachWeave((v) => v.weave?.syncMissing()), 300, true);
+			this.registerEvent(this.app.vault.on("delete", comeAndGo));
+			this.registerEvent(this.app.vault.on("create", comeAndGo));
+			// a new note by an old name: links with that name mean this one now
+			this.registerEvent(this.app.vault.on("create", (f) => void (this.renames.delete(f.path.toLowerCase()) && this.keepRenames())));
 			this.registerEvent(
 				this.app.vault.on("rename", (f, old) => {
 					this.noteRenamed(f, old);
-					this.forEachWeave((v) => (v.file === f ? v.renamed(old) : v.sourceChanged()));
+					this.forEachWeave((v) => (v.file === f ? v.renamed() : v.sourceChanged()));
 				}),
 			);
 			this.registerEvent(this.app.workspace.on("css-change", () => this.forEachWeave((v) => v.weave?.restyle())));
@@ -641,10 +660,15 @@ export default class YarnPlugin extends Plugin {
 	// note is renamed or moved. So we remember renames, let a weave's old links still find their
 	// note, and rewrite the blocks of the weaves that link to it.
 
-	/** Old path (lower case) to new path, for files renamed or moved since Yarn loaded. */
+	/** Old path (lower case) to new path, for files renamed or moved. Kept on this device, also when Obsidian closes before the blocks are rewritten. */
 	private renames = new Map<string, string>();
-	private renameQueue = new Set<string>();
-	private renameTimer = 0;
+	private keepRenames(): void {
+		this.app.saveLocalStorage(RENAMES, [...this.renames].slice(-300));
+	}
+	private loadRenames(): void {
+		const kept: unknown = this.app.loadLocalStorage(RENAMES);
+		if (Array.isArray(kept)) this.renames = new Map(kept.filter((x): x is [string, string] => Array.isArray(x) && x.length === 2 && x.every((y) => typeof y === "string")));
+	}
 
 	private noteRenamed(f: TFile | TFolder | { path: string }, oldPath: string): void {
 		const pairs: Array<[string, string]> = [];
@@ -653,24 +677,31 @@ export default class YarnPlugin extends Plugin {
 			else if (x instanceof TFolder) for (const c of x.children) walk(c, from + "/" + c.name);
 		};
 		walk(f, oldPath);
+		const flags = this.settings.weaveFlags;
+		let flagged = false;
 		for (const [from, to] of pairs) {
 			for (const [k, v] of this.renames) if (v === from) this.renames.set(k, to); // renamed again
-			this.renames.delete(to.toLowerCase()); // renamed back
+			this.renames.delete(from.toLowerCase());
 			this.renames.set(from.toLowerCase(), to);
-			this.renameQueue.add(to);
+			this.renames.delete(to.toLowerCase()); // renamed back, or another note's old name
+			// how a weave was left (side lanes hidden, strips closed) goes with its note
+			if (!flags[from]) continue;
+			flags[to] = flags[from];
+			delete flags[from];
+			flagged = true;
 		}
-		// Obsidian updates the links in other notes a moment after the rename; follow it once it has.
-		window.clearTimeout(this.renameTimer);
-		this.renameTimer = window.setTimeout(() => void this.fixWeavesAfterRename(), 2000);
+		if (pairs.length) this.keepRenames();
+		if (flagged) void this.saveSettings();
 	}
 
 	/** Where a link in `sourcePath` points: the file it names, or the file it named before a rename. */
 	linkDest(link: string, sourcePath: string): TFile | null {
-		const d = this.app.metadataCache.getFirstLinkpathDest(link, sourcePath);
-		if (d || !this.renames.size) return d;
+		return this.app.metadataCache.getFirstLinkpathDest(link, sourcePath) ?? this.renamedDest(link);
+	}
+	private renamedDest(link: string): TFile | null {
 		const l = link.trim().toLowerCase();
 		if (!l) return null;
-		for (const [from, to] of this.renames) {
+		for (const [from, to] of [...this.renames].reverse()) {
 			const bare = from.replace(/\.md$/, "");
 			if (from === l || bare === l || from.endsWith("/" + l) || bare.endsWith("/" + l)) {
 				const f = this.file(to);
@@ -715,23 +746,30 @@ export default class YarnPlugin extends Plugin {
 		return { model, dirty: reconcile(model, links, keyOf), body: block.body };
 	}
 
-	/** Rewrite the weave blocks (in notes that are not open as a weave) that still name renamed notes by their old links. */
-	private async fixWeavesAfterRename(): Promise<void> {
-		const moved = [...this.renameQueue];
-		this.renameQueue.clear();
-		const open = new Set<string>();
-		this.forEachWeave((v) => v.file && open.add(v.file.path)); // an open weave saves itself
-		const resolved = this.app.metadataCache.resolvedLinks;
-		for (const path in resolved) {
-			if (open.has(path) || !moved.some((m) => resolved[path][m])) continue;
-			const f = this.file(path);
-			if (!f || f.extension !== "md") continue;
-			if (!findBlock(await this.app.vault.cachedRead(f))) continue;
-			await this.app.vault.process(f, (text) => {
-				const { model, dirty, body } = this.readWeave(f, text);
-				return dirty && body !== null ? replaceBlock(text, serializeWeave(model)) : text;
+	/**
+	 * Obsidian has updated a note's links after a rename, which can be long after it: it may ask first. The weave block
+	 * gets the new links too, unless the note is open as a weave, which sees to itself.
+	 */
+	private async fixWeave(f: TFile): Promise<void> {
+		let open = false;
+		this.forEachWeave((v) => (open ||= v.file === f));
+		if (open || !this.renames.size) return;
+		const w = this.settings.weave;
+		const fix = (text: string) => {
+			const direct = (link: string) => this.app.metadataCache.getFirstLinkpathDest(link, f.path);
+			const now = new Map<TFile, string>();
+			for (const { link } of extractLinks(text)) {
+				const d = direct(link);
+				if (d && !now.has(d)) now.set(d, link);
+			}
+			return relinkBlock(text, { left: w.defLeft, thread: w.defThread, right: w.defRight }, (link) => {
+				const d = direct(link);
+				if (d && now.has(d)) return null;
+				const to = this.renamedDest(link);
+				return (to && now.get(to)) ?? null;
 			});
-		}
+		};
+		if (fix(await this.app.vault.cachedRead(f)) !== null) await this.app.vault.process(f, (text) => fix(text) ?? text);
 	}
 
 	/** Open the weave of a note: on a phone in place of the note (Back returns to it), on desktop in a new tab. */
@@ -750,7 +788,7 @@ export default class YarnPlugin extends Plugin {
 	/** What a ```weave block shows inside its note: a card that opens the board. */
 	private renderWeaveEmbed(src: string, elm: HTMLElement, ctx: MarkdownPostProcessorContext): void {
 		const model = parseWeave(src, { left: "", thread: "", right: "" });
-		const notes = allItems(model).length;
+		const notes = allItems(model).filter((it) => this.linkDest(it.link, ctx.sourcePath)).length;
 		const card = elm.createDiv({ cls: "yarn-weave-embed" });
 		setIcon(card.createDiv({ cls: "yarn-weave-embed-icon" }), WEAVE_ICON);
 		const text = card.createDiv();
@@ -781,8 +819,53 @@ export default class YarnPlugin extends Plugin {
 		return leaf.view instanceof YarnView ? leaf.view : null;
 	}
 
+	private settingsFrom(saved: Partial<YarnSettings> | null): YarnSettings {
+		const s: YarnSettings = Object.assign({}, DEFAULTS, saved);
+		delete (s as { layout?: string }).layout; // up to 1.3.0 the board could also be a list
+		s.weave = Object.assign({}, DEFAULTS.weave, s.weave);
+		// Yarn, Indigo and Quiet are archived: a weave that was set to one of them is drawn in Snap.
+		s.weave.skin = liveSkin(s.weave.skin);
+		s.weaveFlags = s.weaveFlags ?? {};
+		return s;
+	}
+
 	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
+	}
+
+	/** Obsidian calls this when the settings file was changed by something else: Sync brought what another device saved. */
+	async onExternalSettingsChange(): Promise<void> {
+		const saved: unknown = await this.loadData();
+		if (!saved || typeof saved !== "object") return; // gone, or not whole yet
+		const { weave, weaveFlags, ...rest } = this.settingsFrom(saved);
+		const own = this.settings;
+		const look = () => JSON.stringify({ ...this.settings, weave: 0, weaveFlags: 0 });
+		const was = look();
+		// open weaves hold on to these objects, so they are filled anew and not replaced
+		const fill = (into: object, from: object) => {
+			for (const k of Object.keys(into)) if (!(k in from)) delete (into as Record<string, unknown>)[k];
+			Object.assign(into, from);
+		};
+		fill(own.weave, weave);
+		for (const path of new Set([...Object.keys(own.weaveFlags), ...Object.keys(weaveFlags)])) fill((own.weaveFlags[path] ??= {}), weaveFlags[path] ?? {});
+		fill(own, { ...rest, weave: own.weave, weaveFlags: own.weaveFlags });
+
+		this.forEachWeave((v) => {
+			v.weave?.restyle();
+			v.weave?.applyFabColor();
+		});
+		this.updateChrome();
+		if (look() === was) return;
+		this.floating?.bindKey();
+		this.forEachView(({ board }) => {
+			if (!board) return;
+			board.clearCache();
+			board.applyFabColor();
+			board.updateScrubber();
+			board.retag();
+			board.relook();
+			void board.refresh();
+		});
 	}
 
 	// ---------- notes ----------
@@ -801,10 +884,19 @@ export default class YarnPlugin extends Plugin {
 			return !exclude.some((e) => f.path.startsWith(e));
 		});
 		const s = this.settings.sort;
-		files.sort((a, b) =>
-			s === "name" ? a.basename.localeCompare(b.basename) : s === "created" ? b.stat.ctime - a.stat.ctime : b.stat.mtime - a.stat.mtime,
-		);
-		return files.map((f) => ({ id: f.path, title: f.basename, mtime: f.stat.mtime, date: s === "created" ? f.stat.ctime : f.stat.mtime }));
+		const notes = files.map((f) => {
+			const mtime = this.mtimeOf(f);
+			return { id: f.path, title: f.basename, mtime, date: s === "created" ? f.stat.ctime : mtime };
+		});
+		return notes.sort((a, b) => (s === "name" ? a.title.localeCompare(b.title) : b.date - a.date));
+	}
+
+	/** Notes whose style Yarn saved: when they were last edited, and the time their file has since. */
+	private styled = new Map<string, { edited: number; file: number }>();
+	/** When a note was last edited, not counting its colour, pin and the like. */
+	mtimeOf(f: TFile): number {
+		const s = this.styled.get(f.path);
+		return s?.file === f.stat.mtime ? s.edited : f.stat.mtime;
 	}
 
 	file(id: string): TFile | null {
@@ -889,33 +981,47 @@ export default class YarnPlugin extends Plugin {
 		return { color, wallpaper: str(fm?.[WALLPAPER_KEY]), pinned, big: typeof fm?.[BIG_KEY] === "boolean" ? fm[BIG_KEY] : undefined };
 	}
 
-	async setStyle(id: string, patch: NoteStyle): Promise<void> {
+	/** Save a colour, wallpaper, pin or size in the note's properties. False if that failed; the user has been told then. */
+	async setStyle(id: string, patch: NoteStyle): Promise<boolean> {
 		const f = this.file(id);
-		if (!f) return;
+		if (!f) return false;
 		const set = (fm: Record<string, unknown>, key: string, v: string | undefined) => {
 			if (v) fm[key] = v;
 			else delete fm[key];
 		};
 		// Clearing a colour or pin that came from Keep needs an explicit "off" to override the tag.
 		const keep = this.keepImport(id);
-		// Keep the original modified time so colouring a note doesn't bump it to the top.
-		await this.app.fileManager.processFrontMatter(
-			f,
-			(fm) => {
-				if ("color" in patch) set(fm, COLOR_KEY, patch.color ?? (keep.color ? "none" : undefined));
-				if ("wallpaper" in patch) set(fm, WALLPAPER_KEY, patch.wallpaper);
-				if ("pinned" in patch) {
-					if (patch.pinned) fm[PINNED_KEY] = true;
-					else if (keep.pinned) fm[PINNED_KEY] = false;
-					else delete fm[PINNED_KEY];
-				}
-				if ("big" in patch) {
-					if (typeof patch.big === "boolean") fm[BIG_KEY] = patch.big;
-					else delete fm[BIG_KEY];
-				}
-			},
-			{ mtime: f.stat.mtime },
-		);
+		// Styling a note must not bump it to the top, so its file keeps its modified time. Almost: with the very same time,
+		// Obsidian misses a change that leaves the file as long as it was ("mint" to "sage"). Some disks keep whole seconds only.
+		const edited = this.mtimeOf(f), was = f.stat.mtime;
+		const time = was + (was % 1000 ? 1 : 2000);
+		this.styled.set(id, { edited, file: time });
+		try {
+			await this.app.fileManager.processFrontMatter(
+				f,
+				(fm) => {
+					if ("color" in patch) set(fm, COLOR_KEY, patch.color ?? (keep.color ? "none" : undefined));
+					if ("wallpaper" in patch) set(fm, WALLPAPER_KEY, patch.wallpaper);
+					if ("pinned" in patch) {
+						if (patch.pinned) fm[PINNED_KEY] = true;
+						else if (keep.pinned) fm[PINNED_KEY] = false;
+						else delete fm[PINNED_KEY];
+					}
+					if ("big" in patch) {
+						if (typeof patch.big === "boolean") fm[BIG_KEY] = patch.big;
+						else delete fm[BIG_KEY];
+					}
+				},
+				{ mtime: time },
+			);
+			return true;
+		} catch (e) {
+			console.error("Yarn: could not save a note's style", e);
+			new Notice(`Couldn't change “${f.basename}”. Its properties may have a mistake in them: open the note to check the lines at its top.`, 8000);
+			return false;
+		} finally {
+			this.styled.set(id, { edited, file: f.stat.mtime }); // as the disk has it
+		}
 	}
 
 	/** The vault's folders that hold pictures, with the pictures in each. */
@@ -970,7 +1076,8 @@ export default class YarnPlugin extends Plugin {
 	 * first, and the selection is only removed once the text is safely in it.
 	 */
 	async pullThread(editor: Editor, from?: TFile | null): Promise<void> {
-		const text = editor.getSelection().replace(/^\s*\n/, "").replace(/\s+$/, "");
+		const picked = selections(editor);
+		const text = picked.map((p) => p.text.replace(/^\s*\n/, "").replace(/\s+$/, "")).join("\n\n");
 		if (!text) return;
 		const st = this.settings;
 		const src = from ?? this.app.workspace.getActiveFile();
@@ -1024,7 +1131,13 @@ export default class YarnPlugin extends Plugin {
 				new Notice("Pulled, but the new note's properties could not be set.");
 			}
 		}
-		editor.replaceSelection(st.pullTraceOld ? this.app.fileManager.generateMarkdownLink(made, src?.path ?? "") : "");
+		// Take out exactly what is in the new note now. The old note may have been typed in, or left, while that was made.
+		if (picked.every((p) => editor.getRange(p.from, p.to) === p.text)) {
+			const trace = st.pullTraceOld ? this.app.fileManager.generateMarkdownLink(made, src?.path ?? "") : "";
+			const at = editor.posToOffset(picked[0].from) + trace.length;
+			editor.transaction({ changes: picked.map(({ from, to }, i) => ({ from, to, text: i ? "" : trace })) });
+			editor.setCursor(editor.offsetToPos(at));
+		} else new Notice("Pulled, but this note changed meanwhile, so the text is still here too.", 8000);
 		if (st.pullOpen === "stay") {
 			const note = new Notice(`Pulled into “${made.basename}”. Tap to open.`, 6000);
 			note.noticeEl.addEventListener("click", () => void this.app.workspace.getLeaf("tab").openFile(made));
@@ -1069,6 +1182,18 @@ export default class YarnPlugin extends Plugin {
 	}
 }
 
+/** The selected pieces of text, in the order they stand in the note. There can be several (Alt+click, or a column). */
+function selections(editor: Editor): Array<{ from: EditorPosition; to: EditorPosition; text: string }> {
+	return editor
+		.listSelections()
+		.map(({ anchor, head }) => {
+			const [from, to] = editor.posToOffset(anchor) <= editor.posToOffset(head) ? [anchor, head] : [head, anchor];
+			return { from, to, text: editor.getRange(from, to) };
+		})
+		.filter((p) => p.text.trim())
+		.sort((a, b) => editor.posToOffset(a.from) - editor.posToOffset(b.from));
+}
+
 class YarnView extends ItemView {
 	plugin: YarnPlugin;
 	board: Board | null = null;
@@ -1090,7 +1215,7 @@ class YarnView extends ItemView {
 	}
 
 	getState(): Record<string, unknown> {
-		const s: BoardState = this.board ? this.board.state : this.plugin.lastState;
+		const s: BoardState = this.pending ?? (this.board ? this.board.state : this.plugin.lastState);
 		return { ...super.getState(), ...s };
 	}
 
@@ -1135,6 +1260,7 @@ class YarnView extends ItemView {
 				new Notice(`Deleted “${f.basename}”`);
 			},
 			pickImage: () => new ImagePicker(this.app).pick(),
+			sheet: (open) => this.holdBack(open),
 			isDark: () => document.body.classList.contains("theme-dark"),
 			icon: (el, name) => setIcon(el, name),
 			get previewLines() {
@@ -1174,15 +1300,28 @@ class YarnView extends ItemView {
 		await p.fontsReady();
 		await this.board?.restore(this.pending ?? p.lastState);
 		this.pending = null;
-		// Android back button closes the colour sheet first.
-		this.scope?.register([], "Escape", () => {
-			if (this.board?.sheetOpen) {
-				this.board.closeSheet();
-				return false;
-			}
-			return true;
-		});
 	}
+
+	/**
+	 * Android's Back closes an open colour sheet first. Obsidian passes Back on to the tab's history, and only if there
+	 * is something in it to go back to.
+	 */
+	private holdBack(on: boolean): void {
+		this.letBack?.();
+		this.letBack = null;
+		if (!on || !Platform.isMobile) return;
+		const history = (this.leaf as unknown as { history?: { back?(): Promise<void>; backHistory?: unknown[] } }).history;
+		const list = history?.backHistory;
+		if (!history?.back || !Array.isArray(list)) return;
+		const stand = list.length ? null : { title: "Yarn", state: { type: "empty" }, eState: null };
+		if (stand) list.push(stand);
+		history.back = async () => this.board?.closeSheet();
+		this.letBack = () => {
+			delete history.back; // the class's own again
+			if (stand && list.includes(stand)) list.splice(list.indexOf(stand), 1);
+		};
+	}
+	private letBack: (() => void) | null = null;
 
 	async onClose(): Promise<void> {
 		if (this.board) {
@@ -1352,7 +1491,7 @@ class WeaveView extends ItemView {
 			searchText: async (link) => {
 				const d = this.dest(link);
 				if (!d) return "";
-				const note = { id: d.path, title: d.basename, mtime: d.stat.mtime };
+				const note = { id: d.path, title: d.basename, mtime: p.mtimeOf(d) };
 				if (!p.searchIndex.has(note)) await p.searchIndex.fill([note]);
 				return p.searchIndex.text(note) ?? "";
 			},
@@ -1650,16 +1789,11 @@ class WeaveView extends ItemView {
 		weave.syncId();
 		const { model, dirty } = this.read(text);
 		if (serializeWeave(model) === before) return;
-		weave.setModel(model);
-		if (dirty) this.queueSave(model);
+		const keyOf = this.plugin.weaveKey(file);
+		weave.setModel(model, (a, b) => keyOf(a) === keyOf(b));
+		if (dirty) this.queueSave(weave.model);
 	}
-	renamed(oldPath: string): void {
-		const flags = this.plugin.settings.weaveFlags;
-		if (this.file && flags[oldPath]) {
-			flags[this.file.path] = flags[oldPath];
-			delete flags[oldPath];
-			void this.plugin.saveSettings();
-		}
+	renamed(): void {
 		this.keepSpot();
 		void this.loadWeave();
 	}

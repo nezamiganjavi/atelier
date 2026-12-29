@@ -1,7 +1,7 @@
 // The weave board: scenes, each with a thread of beats, side lanes and a loose strip.
 // Plain DOM only (like Board), so it mounts both inside Obsidian and in the browser harness.
 
-import { WBeat, WItem, WScene, WeaveModel, allItems, cleanId, newItem, newLane, newScene, removeItem, triagedKey } from "./weavemodel";
+import { WBeat, WItem, WScene, WeaveModel, allItems, cleanId, laneName, newItem, newLane, newScene, removeItem, serializeWeave, triagedKey } from "./weavemodel";
 import { contrastInk } from "./palette";
 
 export interface WeaveUi {
@@ -203,6 +203,11 @@ interface SceneDrag {
 const K = (s: string) => s.split(/\s+/).filter(Boolean).map((n) => "yw-" + n).join(" ");
 const Q = (sel: string) => sel.replace(/\.(?=[a-zA-Z])/g, ".yw-");
 const clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o));
+
+/** A folded scene's name field is only as wide as the name, where CSS can't do that itself. */
+const peekSize = (name: string) => Math.max(4, Math.min(40, name.length));
+const stripLabel = (lane: string) => `${lane}: no notes in this scene. Drag one here, or click to rename the lane`;
+const removeLane = (lane: string) => `Remove lane ${lane}. Its notes move to each scene's loose strip`;
 /** Where the k-th of the shown entries of `arr` sits (just before it), or the end when there are not that many. */
 function at<T>(arr: T[], k: number, shown: (x: T) => boolean): number {
 	let n = 0;
@@ -384,6 +389,8 @@ export class Weave {
 	private findBtn!: HTMLButtonElement;
 	/** The search field that opens over the top bar, and its list of results. */
 	private findBox: HTMLElement | null = null;
+	private findOpen = false;
+	private findMove: Animation | null = null;
 	private findInput!: HTMLInputElement;
 	private findCount!: HTMLElement;
 	private findList!: HTMLElement;
@@ -483,15 +490,36 @@ export class Weave {
 		return this.state;
 	}
 
-	/** The note changed outside the board (links added or removed, or the block edited by hand). */
-	setModel(model: WeaveModel): void {
+	/** The note changed outside the board (links added or removed, or the block edited by hand). `same` tells whether two links mean one note. */
+	setModel(model: WeaveModel, same?: (a: string, b: string) => boolean): void {
 		this.endDrag(true);
 		this.endSceneDrag(true);
+		if (same && this.takeLinks(model, same)) return;
 		this.state = model;
 		this.undo = [];
 		this.render(false);
 		this.renderLanes();
 		this.syncEye();
+	}
+
+	/** Whether this is the same arrangement with other links to some of its notes, as after a rename. Then only the links
+	 * are taken over: the board stays as it is, and what was done before can still be undone. */
+	private takeLinks(model: WeaveModel, same: (a: string, b: string) => boolean): boolean {
+		const shape = (m: WeaveModel) => {
+			const bare = clone(m);
+			for (const it of allItems(bare)) it.link = "";
+			return serializeWeave(bare);
+		};
+		if (shape(model) !== shape(this.state)) return false;
+		const was = allItems(this.state), now = allItems(model);
+		if (!was.every((it, i) => it.link === now[i].link || same(it.link, now[i].link))) return false;
+		const to = new Map(was.map((it, i) => [it.link, now[i].link]));
+		// what also wrote to notes goes by the links it wrote then, so undoing ends there
+		this.undo = this.undo.slice(this.undo.map((m) => this.restores.has(m)).lastIndexOf(true) + 1);
+		for (const m of [this.state, ...this.undo]) for (const it of allItems(m)) it.link = to.get(it.link) ?? it.link;
+		for (const [from, link] of to) if (from !== link && this.texts.has(from) && !this.texts.has(link)) this.texts.set(link, this.texts.get(from)!);
+		this.render(false);
+		return true;
 	}
 
 	/**
@@ -504,15 +532,12 @@ export class Weave {
 			this.hay.delete(l);
 			this.raws.delete(l);
 		}
-		if (links.length && this.findBox && !this.findBox.hidden) void this.loadHay();
+		if (links.length && this.findOpen) void this.loadHay();
 		if (this.busy) return links.forEach((l) => this.texts.delete(l)); // drawn again when the note is dropped
-		const cards = () => Array.from(this.root.querySelectorAll<HTMLElement>(Q(".card[data-link]")));
-		const info = (c: HTMLElement) => this.host.info(c.dataset.link as string);
-		// a note that was made or went missing since has other buttons
-		if (cards().some((c) => info(c).missing !== c.classList.contains(K("is-missing")))) this.render(false, this.place());
-		for (const c of cards()) {
+		this.syncMissing();
+		for (const c of Array.from(this.root.querySelectorAll<HTMLElement>(Q(".card[data-link]")))) {
 			if (!edited(c.dataset.link as string)) continue;
-			const { color } = info(c);
+			const { color } = this.host.info(c.dataset.link as string);
 			if (color) c.dataset.color = color;
 			else delete c.dataset.color;
 		}
@@ -558,7 +583,6 @@ export class Weave {
 		b.replaceChildren(eyeIcon(hidden));
 		const label = hidden ? "Show side lanes" : "Hide side lanes";
 		b.setAttribute("aria-label", label);
-		b.title = label;
 		b.setAttribute("aria-pressed", String(hidden));
 	}
 
@@ -581,7 +605,6 @@ export class Weave {
 		b.replaceChildren(fullIcon(on));
 		const label = on ? "Show Obsidian toolbars" : "Hide Obsidian toolbars";
 		b.setAttribute("aria-label", label);
-		b.title = label;
 	}
 
 	setBottomInset(px: number): void {
@@ -643,6 +666,8 @@ export class Weave {
 
 	// ---------- shell ----------
 
+	// Obsidian shows an element's aria-label (or that of the nearest element around it) as its tooltip, and the browser
+	// shows its title: with both there are two. So a title only goes where nothing around it has an aria-label.
 	private build(): void {
 		const sig = { signal: this.ac.signal };
 		const bar = el("header", "bar", this.root);
@@ -659,7 +684,6 @@ export class Weave {
 		const fb0 = (this.findBtn = el("button", "btn eye find-btn", bar));
 		fb0.append(findIcon(), el("span", "btn-word", null, "Search"));
 		fb0.setAttribute("aria-label", "Find a note in this weave");
-		fb0.title = "Find a note";
 		fb0.addEventListener("click", () => this.openFind());
 		const bb = (this.basketBtn = el("button", "btn basket-btn", bar));
 		bb.hidden = true;
@@ -712,7 +736,6 @@ export class Weave {
 			b.append(lineIcon(FLOAT));
 			const label = "Float this thread on top of other apps";
 			b.setAttribute("aria-label", label);
-			b.title = label;
 			b.addEventListener("click", () => this.host.float?.());
 		}
 		if (this.host.setChromeHidden) {
@@ -763,7 +786,7 @@ export class Weave {
 		// a tap or click anywhere else puts the search away (what was typed is kept for next time)
 		window.addEventListener("pointerdown", (e) => {
 			const t = e.target as Node;
-			if (this.findBox && !this.findBox.hidden && !this.findBox.contains(t) && !this.findBtn.contains(t)) this.closeFind(false);
+			if (this.findOpen && !this.findBox!.contains(t) && !this.findBtn.contains(t)) this.closeFind(false);
 			// (a tap on the board itself is taken by the scrim, so it only puts the options away)
 			if (this.plusOpen && !this.wrap.contains(t)) this.showPlus(false);
 			if (this.lineList && !this.lineList.contains(t) && !this.line.contains(t)) this.closeLineList();
@@ -838,8 +861,8 @@ export class Weave {
 		el("h3", "", o, "This weave");
 		this.laneList = el("div", "lane-list", o);
 		const add = el("div", "opt-row", o);
-		el("button", "btn small", add, "+ Left lane").addEventListener("click", () => this.commit(() => this.state.lanes.unshift(newLane("New lane", "L"))));
-		el("button", "btn small", add, "+ Right lane").addEventListener("click", () => this.commit(() => this.state.lanes.push(newLane("New lane", "R"))));
+		el("button", "btn small", add, "+ Left lane").addEventListener("click", () => this.commit(() => this.state.lanes.unshift(newLane(laneName("New lane", this.state.lanes), "L"))));
+		el("button", "btn small", add, "+ Right lane").addEventListener("click", () => this.commit(() => this.state.lanes.push(newLane(laneName("New lane", this.state.lanes), "R"))));
 		if (this.host.stamp) {
 			const r = row("Weave ID");
 			const i = el("input", "field", r);
@@ -925,9 +948,9 @@ export class Weave {
 		if (!i) return;
 		const id = this.host.own?.id;
 		if (document.activeElement !== i || cleanId(i.value) === (id ?? "")) i.value = id ?? "";
-		i.title = id
+		i.setAttribute("aria-label", "Weave ID. " + (id
 			? `A note you put in a scene or snip gets the property ${triagedKey(id)}`
-			: "A short code, such as lom. The + suggests one the first time you add notes from a tag";
+			: "A short code, such as lom. The + suggests one the first time you add notes from a tag"));
 	}
 
 	private renderLanes(): void {
@@ -940,11 +963,12 @@ export class Weave {
 			const i = el("input", "field", r);
 			i.type = "text";
 			i.value = name;
+			i.dataset.lane = id;
 			i.setAttribute("aria-label", label + " lane name");
-			i.addEventListener("change", () => this.commit(() => this.renameLane(id, i.value)));
+			i.addEventListener("change", () => this.renamed(() => this.renameLane(id, i.value)));
 			const x = el("button", "icon-btn", r, "×");
-			x.setAttribute("aria-label", "Remove lane " + name);
-			x.title = "Remove this lane. Its notes move to each scene's loose strip";
+			x.dataset.remove = id;
+			x.setAttribute("aria-label", removeLane(name));
 			x.disabled = id === "thread";
 			x.addEventListener("click", () =>
 				this.commit(() => {
@@ -963,12 +987,43 @@ export class Weave {
 	}
 
 	private renameLane(id: string, value: string): void {
-		const v = value.trim();
-		if (id === "thread") this.state.thread = v || "Thread";
+		if (id === "thread") this.state.thread = value.trim() || "Thread";
 		else {
 			const l = this.state.lanes.find((x) => x.id === id);
-			if (l) l.name = v || "Lane";
+			if (l) l.name = laneName(value, this.state.lanes.filter((x) => x !== l));
 		}
+	}
+	/**
+	 * A new name for a scene or a lane, put where the old one stands. The board isn't drawn again for it: a name is
+	 * mostly finished by pressing something else, and that must still be there when the button is let go.
+	 */
+	private renamed(fn: () => void): void {
+		this.undo.push(clone(this.state));
+		if (this.undo.length > 50) this.undo.shift();
+		this.undoBtn.disabled = false;
+		fn();
+		const { state } = this;
+		const put = (i: HTMLInputElement | null, name: string) => {
+			if (i && i.value !== name) i.value = name;
+			if (i?.hasAttribute("size")) i.size = peekSize(name);
+		};
+		for (const s of Array.from(this.board.querySelectorAll<HTMLElement>(`${Q(".scene")}[data-si]`))) {
+			const sc = state.scenes[Number(s.dataset.si)];
+			if (!sc) continue;
+			put(s.querySelector<HTMLInputElement>(Q(".scene-name")), sc.name);
+			s.querySelector('[data-act="remove-scene"]')?.setAttribute("aria-label", "Remove scene " + sc.name);
+		}
+		for (const { id, name } of [{ id: "thread", name: state.thread }, ...state.lanes]) {
+			for (const i of Array.from(this.root.querySelectorAll<HTMLInputElement>(`input[data-lane="${id}"]`))) {
+				put(i, name);
+				const strip = i.parentElement?.querySelector<HTMLElement>(Q(".strip"));
+				strip?.setAttribute("aria-label", stripLabel(name));
+				strip?.firstElementChild?.replaceChildren(name);
+			}
+			this.laneList.querySelector(`[data-remove="${id}"]`)?.setAttribute("aria-label", removeLane(name));
+		}
+		this.nameLine();
+		this.host.save(state);
 	}
 
 	// ---------- model helpers ----------
@@ -978,10 +1033,35 @@ export class Weave {
 	}
 	/** Whether a note is drawn on the board: a hidden one only while hidden notes are shown. */
 	private shown(it: WItem): boolean {
-		return this.showHidden || !it.hidden;
+		return (this.showHidden || !it.hidden) && !this.gone.has(it.id);
 	}
 	private hiddenCount(): number {
-		return allItems(this.state).filter((x) => x.hidden).length;
+		return allItems(this.state).filter((x) => x.hidden && !this.gone.has(x.id)).length;
+	}
+	/** Items whose note was deleted (or was never made): not on the board. They keep their place in the block, so a note that
+	 * is restored, or that Sync has yet to bring, stands where it was. Nothing is written for it. */
+	private gone = new Set<string>();
+	private missing = "";
+	private missingLinks(): Set<string> {
+		return new Set(allItems(this.state).map((x) => x.link).filter((l) => this.host.info(l).missing));
+	}
+	private findGone(): void {
+		const no = this.missingLinks();
+		this.missing = [...no].sort().join("\n");
+		this.gone.clear();
+		if (!no.size) return;
+		const beats = new Map(this.state.scenes.flatMap((sc) => sc.beats).map((b) => [b.item.id, b]));
+		for (const it of allItems(this.state)) {
+			if (!no.has(it.link)) continue;
+			// a thread note that still has side notes stays, greyed, or they would be out of sight with it
+			const b = beats.get(it.id);
+			if (!b || !this.sideItems(this.state, b).some((x) => !no.has(x.link))) this.gone.add(it.id);
+		}
+	}
+	/** Notes were made or deleted: draw the board again if that concerns any in it. */
+	syncMissing(): void {
+		if (this.busy) return; // looked at again when the note is dropped
+		if ([...this.missingLinks()].sort().join("\n") !== this.missing) this.render(true, this.place());
 	}
 	private nameOf(link: string): string {
 		return this.host.info(link).title || link.split("/").pop() || link;
@@ -1109,6 +1189,16 @@ export class Weave {
 		this.undoBtn.disabled = false;
 	}
 
+	private inUndo(fn: (m: WeaveModel) => void): void {
+		for (const m of this.undo) fn(m);
+	}
+	/** A note was just written for this weave: Undo takes back what was done before it, and leaves the note in Loose. */
+	private keepInUndo(item: WItem, sceneId: string | undefined): void {
+		this.inUndo((m) => {
+			if (!allItems(m).some((x) => x.link === item.link)) (m.scenes.find((x) => x.id === sceneId)?.loose ?? m.basket).unshift({ ...item });
+		});
+	}
+
 	// ---------- new note ----------
 
 	/** The scene the reader is on: the one last gone to, else the one across a line a third of the way down the
@@ -1155,7 +1245,7 @@ export class Weave {
 		for (const { title, hint, path, run } of this.plusOptions()) {
 			const b = el("button", "plus-item", menu);
 			b.setAttribute("role", "menuitem");
-			b.title = hint;
+			b.setAttribute("aria-label", `${title}. ${hint}`);
 			b.append(lineIcon(path));
 			el("span", "", b, title);
 			b.addEventListener("click", () => {
@@ -1230,6 +1320,7 @@ export class Weave {
 						const back = await discard(without).catch(() => null);
 						if (back) {
 							this.state = without;
+							this.inUndo((m) => allItems(m).filter((x) => x.link === link).forEach((x) => removeItem(m, x.id)));
 							this.redraw();
 							return this.toast(`Nothing written: “${name}” is in the trash`, {
 								label: "Keep it",
@@ -1239,6 +1330,7 @@ export class Weave {
 									await back(model).then(
 										() => {
 											this.state = model;
+											this.keepInUndo(now, sc?.id);
 											this.redraw();
 										},
 										() => this.toast("Couldn't bring that note back. It is still in the trash"),
@@ -1253,6 +1345,7 @@ export class Weave {
 			.catch(() => null);
 		if (!made) return this.toast("Couldn't make a new note");
 		this.state = made;
+		this.keepInUndo(item, scene);
 		this.redraw();
 	}
 
@@ -1584,6 +1677,7 @@ export class Weave {
 	private render(animate: boolean, place: Spot | null = null): void {
 		const { state, board, drag } = this;
 		const ui = this.host.ui;
+		if (!this.busy) this.findGone(); // rows don't come or go while a note is carried
 		const before = animate && !this.reduced ? this.rects() : null;
 		const hide = this.sidesHidden;
 		const lanes = hide ? [] : state.lanes;
@@ -1617,8 +1711,7 @@ export class Weave {
 			if (this.sdrag) s.classList.add(K("is-collapsed"), ...(this.sdrag.id === sc.id ? [K("is-slot")] : []));
 			const h = el("div", "zone-head", s);
 			const grip = el("button", "scene-grip", h);
-			grip.setAttribute("aria-label", "Move scene " + sc.name + " (drag, or use the arrow keys)");
-			grip.title = "Drag to move this scene";
+			grip.setAttribute("aria-label", "Move this scene: drag, or use the arrow keys");
 			const chev = el("button", "chev", h, "▼");
 			chev.dataset.act = "collapse";
 			chev.setAttribute("aria-label", collapsed ? "Expand scene" : "Collapse scene");
@@ -1629,7 +1722,8 @@ export class Weave {
 			const beats = sc.beats.filter((b) => this.shown(b.item));
 			if (collapsed || this.sdrag) this.foldedTitles(h, name, beats);
 			const notes = beats.reduce((n, b) => n + 1 + this.sideItems(state, b).filter((x) => this.shown(x)).length, sc.loose.filter((x) => this.shown(x)).length);
-			const hid = this.showHidden ? 0 : sc.beats.reduce((n, b) => n + (b.item.hidden ? 1 : 0) + this.sideItems(state, b).filter((x) => x.hidden).length, sc.loose.filter((x) => x.hidden).length);
+			const hiddenOne = (x: WItem) => !!x.hidden && !this.gone.has(x.id);
+			const hid = this.showHidden ? 0 : sc.beats.reduce((n, b) => n + (hiddenOne(b.item) ? 1 : 0) + this.sideItems(state, b).filter(hiddenOne).length, sc.loose.filter(hiddenOne).length);
 			el("span", "count", h, beats.length + " beats · " + notes + " notes" + (hid ? " · " + hid + " hidden" : ""));
 			const zap = el("button", "zap", h, "×");
 			zap.dataset.act = "remove-scene";
@@ -1719,8 +1813,7 @@ export class Weave {
 	private laneStrip(head: HTMLElement, loom: HTMLElement, ci: number, name: string): void {
 		const b = el("button", "strip", head);
 		el("span", "", b, name);
-		b.title = `${name}: no notes in this scene. Drag one here, or click to rename the lane`;
-		b.setAttribute("aria-label", `${name}, an empty lane. Rename it`);
+		b.setAttribute("aria-label", stripLabel(name));
 		b.addEventListener("click", () => {
 			head.classList.add(K("naming"));
 			this.setCols(loom, this.colsOf(loom, ci));
@@ -1751,7 +1844,7 @@ export class Weave {
 	/** On a folded scene, what is inside: the titles of its thread, in grey. A title opens the scene at that note. */
 	private foldedTitles(head: HTMLElement, name: HTMLInputElement, beats: WBeat[]): void {
 		if (!beats.length) return;
-		name.size = Math.max(4, Math.min(40, name.value.length)); // only as wide as the name, where CSS can't do that itself
+		name.size = peekSize(name.value);
 		const row = el("div", "peeks", head);
 		// far more than fits on a line; the rest would only slow the page down
 		for (const b of beats.slice(0, 40)) {
@@ -1786,7 +1879,7 @@ export class Weave {
 		}
 		if (!narrow) {
 			this.closeLineList();
-			const key = JSON.stringify(state.scenes.map((sc) => [sc.id, sc.name, !!sc.collapsed, this.shownBeats(sc).map((b) => [b.item.id, this.shortName(b.item)])]));
+			const key = this.keyOfLine();
 			if (key !== this.lineKey) {
 				this.lineKey = key;
 				this.marks.clear();
@@ -1795,7 +1888,7 @@ export class Weave {
 				state.scenes.forEach((sc) => {
 					const b = el("button", "stop" + (sc.collapsed ? " folded" : ""), line);
 					b.dataset.scene = sc.id;
-					b.title = sc.name;
+					b.setAttribute("aria-label", sc.name);
 					el("span", "stop-name", b, sc.name);
 					this.dashes(b, sc);
 				});
@@ -1823,13 +1916,37 @@ export class Weave {
 		this.marks.forEach((m, id) => { if (!drawn.has(id)) m.classList.remove(K("lit")); });
 		this.markScene();
 	}
+	/** What the timeline shows: all scenes, or in a narrow view the one the reader is on. */
+	private keyOfLine(now?: WScene): string {
+		const { scenes } = this.state;
+		if (now) return JSON.stringify([now.id, now.name, scenes.indexOf(now), scenes.length, this.shownBeats(now).map((b) => b.item.id)]);
+		return JSON.stringify(scenes.map((sc) => [sc.id, sc.name, !!sc.collapsed, this.shownBeats(sc).map((b) => [b.item.id, this.shortName(b.item)])]));
+	}
+	/** Put the scenes' names on the timeline as it stands. */
+	private nameLine(): void {
+		const { line, state, narrow } = this;
+		const stops = Array.from(line.querySelectorAll<HTMLElement>(Q(".stop")));
+		if (line.hidden || !stops.length) return;
+		const now = narrow ? this.sceneInView() ?? state.scenes[0] : undefined;
+		for (const b of stops) {
+			const sc = now ?? state.scenes.find((x) => x.id === b.dataset.scene);
+			if (!sc) continue;
+			b.setAttribute("aria-label", now ? this.nowLabel(now) : sc.name);
+			b.querySelector(Q(".stop-name"))?.replaceChildren(sc.name);
+		}
+		this.lineKey = this.keyOfLine(now);
+	}
+	private nowLabel(now: WScene): string {
+		const { scenes } = this.state;
+		return `${now.name}, scene ${scenes.indexOf(now) + 1} of ${scenes.length}. Show all scenes`;
+	}
 	private dashes(parent: HTMLElement, sc: WScene): void {
 		const d = el("span", "dashes", parent), beats = this.shownBeats(sc);
 		parent.style.setProperty("--n", String(beats.length));
 		for (const b of beats) {
 			const m = el("i", "", d);
 			m.dataset.id = b.item.id;
-			m.title = this.shortName(b.item);
+			m.setAttribute("aria-label", this.shortName(b.item));
 			this.marks.set(b.item.id, m);
 		}
 	}
@@ -1845,15 +1962,15 @@ export class Weave {
 		if (line.hidden) return;
 		const sc = this.sceneInView();
 		if (this.narrow) {
-			const now = sc ?? state.scenes[0], at = state.scenes.indexOf(now), beats = this.shownBeats(now);
-			const key = JSON.stringify([now.id, now.name, at, state.scenes.length, beats.map((b) => b.item.id)]);
+			const now = sc ?? state.scenes[0], at = state.scenes.indexOf(now);
+			const key = this.keyOfLine(now);
 			if (key === this.lineKey) return;
 			this.lineKey = key;
 			this.marks.clear();
 			line.replaceChildren();
 			const b = el("button", "stop", line);
 			b.dataset.scene = "";
-			b.setAttribute("aria-label", `${now.name}, scene ${at + 1} of ${state.scenes.length}. Show all scenes`);
+			b.setAttribute("aria-label", this.nowLabel(now));
 			b.setAttribute("aria-haspopup", "menu");
 			const top = el("span", "stop-top", b);
 			el("span", "stop-name", top, now.name);
@@ -1966,6 +2083,7 @@ export class Weave {
 		let all = 0, done = 0;
 		const tally = (items: WItem[], placed: boolean) => {
 			for (const it of items) {
+				if (this.gone.has(it.id)) continue;
 				all++;
 				if (placed || it.hidden) done++;
 			}
@@ -2809,7 +2927,11 @@ export class Weave {
 	openFind(): void {
 		if (!this.findBox) this.buildFind();
 		const box = this.findBox as HTMLElement;
+		const was = this.findOpen;
+		this.findOpen = true;
 		box.hidden = false;
+		box.classList.remove(K("is-closing"));
+		if (!was) this.slideFind(true);
 		this.findBtn.setAttribute("aria-expanded", "true");
 		this.findInput.focus();
 		this.findInput.select();
@@ -2818,10 +2940,34 @@ export class Weave {
 	}
 
 	private closeFind(refocus: boolean): void {
-		if (!this.findBox || this.findBox.hidden) return;
-		this.findBox.hidden = true;
+		const box = this.findBox;
+		if (!box || !this.findOpen) return;
+		this.findOpen = false;
+		box.classList.add(K("is-closing"));
+		this.slideFind(false);
 		this.findBtn.setAttribute("aria-expanded", "false");
 		if (refocus) this.findBtn.focus();
+	}
+
+	/** The search button grows into the field, from its own place to the middle of the bar, and goes back the same way. */
+	private slideFind(open: boolean): void {
+		const box = this.findBox as HTMLElement, field = box.firstElementChild as HTMLElement;
+		// where it is now, if it is still on its way
+		const now = this.findMove ? field.getBoundingClientRect() : null;
+		this.findMove?.cancel();
+		this.findMove = null;
+		const end = () => void (box.hidden = !this.findOpen);
+		if (this.reduced) return end();
+		const f = field.getBoundingClientRect(), b = this.findBtn.getBoundingClientRect();
+		const at = (r: DOMRect) => ({ maxWidth: r.width + "px", transform: `translateX(${r.left + r.width / 2 - f.left - f.width / 2}px)` });
+		const from = now ?? (open ? b : f), to = open ? f : b;
+		const move = (this.findMove = field.animate([at(from), at(to)], { duration: open ? 300 : 200, easing: "cubic-bezier(.2, .8, .2, 1)", fill: "both" }));
+		move.onfinish = () => {
+			if (this.findMove !== move) return;
+			end(); // before the field is let go, so that it isn't seen in the middle again
+			this.findMove = null;
+			move.cancel();
+		};
 	}
 
 	private buildFind(): void {
@@ -2877,7 +3023,7 @@ export class Weave {
 	private places(): Place[] {
 		const s = this.state, ui = this.host.ui, out: Place[] = [];
 		const add = (it: WItem, where: string, under = false) => {
-			out.push({ id: it.id, link: it.link, title: this.nameOf(it.link), where, hidden: !!it.hidden || under });
+			if (!this.gone.has(it.id)) out.push({ id: it.id, link: it.link, title: this.nameOf(it.link), where, hidden: !!it.hidden || under });
 		};
 		const basket = () => s.basket.forEach((it) => add(it, "Basket"));
 		if (ui.basketPin !== "bottom") basket();
@@ -2920,7 +3066,7 @@ export class Weave {
 				}),
 			);
 			if (run !== this.hayRun) return;
-			if (this.findBox && !this.findBox.hidden && this.findInput.value.trim()) this.runFind();
+			if (this.findOpen && this.findInput.value.trim()) this.runFind();
 		}
 	}
 
@@ -3218,9 +3364,12 @@ export class Weave {
 			// scene names are how the file tells scenes apart
 			while (this.state.scenes.some((s) => s !== sc && s.name === name)) name += " 2";
 			const flags = this.host.flags;
-			if ("min:" + sc.name in flags) flags["min:" + name] = flags["min:" + sc.name];
-			delete flags["min:" + sc.name];
-			this.commit(() => (sc.name = name));
-		} else if (t.classList.contains(K("lane-name"))) this.commit(() => this.renameLane(t.dataset.lane || "", t.value));
+			if (name !== sc.name && "min:" + sc.name in flags) {
+				flags["min:" + name] = flags["min:" + sc.name];
+				delete flags["min:" + sc.name];
+				this.host.saveUi();
+			}
+			this.renamed(() => (sc.name = name));
+		} else if (t.classList.contains(K("lane-name"))) this.renamed(() => this.renameLane(t.dataset.lane || "", t.value));
 	}
 }
