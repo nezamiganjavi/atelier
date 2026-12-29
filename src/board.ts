@@ -20,7 +20,13 @@ export interface BoardState {
 	/** The note at the top of the screen and how far it was scrolled, so deep positions survive. */
 	anchor?: string;
 	offset?: number;
+	/** The notes in view, the topmost first: id, offset, and place in the list. Any of them can hold the place when others are deleted or move. */
+	near?: Array<[string, number, number]>;
 }
+/** A place on the board to come back to. */
+type Spot = Array<{ id: string; offset: number; idx: number }>;
+const spotOf = (s: BoardState): Spot | null =>
+	s.near?.length ? s.near.map(([id, offset, idx]) => ({ id, offset, idx })) : s.anchor ? [{ id: s.anchor, offset: s.offset ?? 0, idx: 0 }] : null;
 
 export interface NoteStyle {
 	color?: string;
@@ -34,7 +40,8 @@ export interface BoardHost {
 	listNotes(): NoteRef[];
 	read(id: string): Promise<string>;
 	getStyle(id: string): NoteStyle;
-	setStyle(id: string, patch: NoteStyle): Promise<void>;
+	/** Resolves to false if it could not be saved. */
+	setStyle(id: string, patch: NoteStyle): Promise<boolean | void>;
 	/** Resolve an image link found in a note (or a wallpaper link) to a URL the webview can load. */
 	resolveImage(link: string, sourceId: string): string | null;
 	open(id: string, newTab?: boolean): void;
@@ -44,6 +51,8 @@ export interface BoardHost {
 	getTags?(id: string): string[];
 	/** Optional: how to display a tag (custom label names); defaults to the tag itself. */
 	tagLabel?(tag: string): string;
+	/** The colour sheet was opened or closed. */
+	sheet?(open: boolean): void;
 	/** Optional: let the user pick a vault image; returns a wallpaper value like "[[pic.jpg]]". */
 	pickImage?(): Promise<string | null>;
 	isDark(): boolean;
@@ -134,6 +143,8 @@ const BIG_TEXT = 280;
 const MORE_LINES = 6;
 const FEWER_LINES = 4;
 const EASE = 22;
+/** On the panel of pinned notes, a column's last card takes up to this much more room at its foot (px). */
+const PANEL_ROOM = 60;
 
 function el<K extends keyof HTMLElementTagNameMap>(
 	tag: K,
@@ -265,7 +276,7 @@ export class Board {
 	/** The most recent searches, newest last. */
 	readonly timings: SearchTiming[] = [];
 	/** Built card elements, reused across re-layouts so nothing flashes or re-animates. */
-	private cards = new Map<string, { mtime: number; el: HTMLElement }>();
+	private cards = new Map<string, { mtime: number; el: HTMLElement; /** Its picture, if the vault doesn't have that yet. */ lacks?: string }>();
 	/** Signature of the list currently on screen; unchanged list = no rebuild. */
 	private shownSig = "";
 	private all: NoteRef[] = [];
@@ -285,14 +296,21 @@ export class Board {
 	private scrubJump: number | undefined;
 	private query = "";
 	private loading = false;
+	/** The batch of cards being added while `loading`. */
+	private batch: Promise<void> = Promise.resolve();
 	/** Bumped only when the columns are rebuilt; in-flight renders from an older layout stop. */
 	private generation = 0;
 	/** Bumped per filter/search run, so a slow search can tell it has been superseded. */
 	private filterRun = 0;
 	/** Width the cards were last laid out at (0 = the board was hidden, nothing measurable). */
 	private lastWidth = -1;
-	/** State to restore once the board becomes visible, if it was built while hidden. */
+	/** The place to go to once the board is shown: it was built, or its notes changed, while its tab was hidden. */
 	private deferred: BoardState | null = null;
+	/** Where the board was when last seen. A hidden one can't tell. */
+	private seen: BoardState = {};
+	private lookTimer: number | undefined;
+	/** The place a rebuild is on its way to. One that starts before it is there goes to the same place. */
+	private heading: Spot | null = null;
 	private observer: IntersectionObserver | null = null;
 	private resizeObs: ResizeObserver | null = null;
 	private colCount = 0;
@@ -300,6 +318,8 @@ export class Board {
 	private suppressClick = false;
 	/** Styles just chosen in the sheet, shown until Obsidian's metadata cache catches up. */
 	private pendingStyle = new Map<string, NoteStyle>();
+	/** Notes whose style is being saved, and how many times over. */
+	private saving = new Map<string, number>();
 	private sheetRepaint: (() => void) | null = null;
 
 	constructor(root: HTMLElement, host: BoardHost) {
@@ -321,8 +341,18 @@ export class Board {
 
 	/** Where the board is, for saving (Back navigation, restarts). */
 	get state(): BoardState {
-		const a = this.anchor();
-		return { scroll: this.scroller.scrollTop, query: this.query, anchor: a?.id, offset: a?.offset };
+		if (this.deferred) return { ...this.deferred, query: this.query };
+		if (!this.hidden()) this.look();
+		return { ...this.seen, query: this.query };
+	}
+	private look(): void {
+		const near = this.heading ?? this.spot();
+		this.seen = {
+			scroll: this.scroller.scrollTop,
+			anchor: near?.[0].id,
+			offset: near?.[0].offset,
+			near: near?.map((n) => [n.id, Math.round(n.offset * 100) / 100, n.idx]),
+		};
 	}
 
 	/** Restore scroll/query, e.g. after coming back from a note. */
@@ -332,18 +362,21 @@ export class Board {
 			this.query = state.query;
 			this.updateClear();
 		}
-		if (this.hidden()) this.deferred = state;
-		await this.refresh();
-		const idx = state.anchor ? this.shown.findIndex((n) => n.id === state.anchor) : -1;
-		if (idx >= this.pinnedCount) {
-			await this.jumpTo(idx, state.offset ?? 0);
+		if (this.hidden()) {
+			this.deferred = state;
+			return;
+		}
+		const spot = spotOf(state);
+		const rebuilt = await this.refresh(spot);
+		if (this.find(spot)) {
+			if (!rebuilt) await this.goTo(spot);
 			return;
 		}
 		if (typeof state.scroll === "number" && state.scroll > 0) {
 			// Make sure enough cards exist to reach the old position.
 			let guard = 0;
 			while (this.scroller.scrollHeight - this.scroller.clientHeight < state.scroll && this.rendered < this.shown.length && guard++ < 50) {
-				await this.renderMore();
+				await this.renderUpTo(this.rendered + BATCH);
 			}
 			this.scroller.scrollTop = state.scroll;
 		}
@@ -354,20 +387,35 @@ export class Board {
 		return this.scroller.clientWidth === 0;
 	}
 
-	/** Re-read the note list (after vault changes) while keeping the scroll position. */
-	async refresh(): Promise<void> {
+	/** Re-read the note list (after vault changes) while keeping the scroll position. Resolves to true if the board was rebuilt. */
+	async refresh(to: Spot | null = null): Promise<boolean> {
+		if (this.hidden()) {
+			this.deferred ??= this.state; // done when it is shown again
+			return false;
+		}
 		this.root.style.setProperty("--yarn-lines", String(this.host.previewLines));
 		const keepScroll = this.scroller.scrollTop;
-		const a = this.anchor();
+		const spot = to ?? this.heading ?? this.spot();
 		this.all = this.host.listNotes();
 		this.renderTagRow();
-		const rebuilt = await this.applyFilter(BATCH, a);
-		if (rebuilt && !a) this.scroller.scrollTop = keepScroll;
+		this.dropLatePictures();
+		const rebuilt = await this.applyFilter(BATCH, spot);
+		if (rebuilt && !spot) this.scroller.scrollTop = keepScroll;
+		return rebuilt;
+	}
+
+	/** A picture can come after its note, by Sync say: the card made without it is made again. */
+	private dropLatePictures(): void {
+		for (const [id, c] of this.cards) {
+			if (!c.lacks || !this.host.resolveImage(c.lacks, id)) continue;
+			this.cards.delete(id);
+			this.shownSig = "";
+		}
 	}
 
 	/** Call when a note's metadata changed on disk: drops the optimistic style and repaints. */
 	styleChanged(id: string): void {
-		this.pendingStyle.delete(id);
+		if (!this.saving.has(id)) this.pendingStyle.delete(id);
 		if (!!this.styleOf(id).pinned !== this.pinnedIds.has(id)) void this.refresh();
 		else this.restyle(id);
 		this.columnsEl.querySelectorAll<HTMLElement>(".yarn-card").forEach((c) => {
@@ -532,10 +580,10 @@ export class Board {
 			const w = this.scroller.clientWidth;
 			if (w === 0) return; // hidden: wait until there is something to measure
 			if (this.deferred) {
-				// Built while hidden (e.g. during Obsidian's startup): lay out for real now.
+				// Built, or its notes changed, while hidden (e.g. during Obsidian's startup): lay out for real now.
 				const st = this.deferred;
 				this.deferred = null;
-				this.shownSig = "";
+				if (w !== this.lastWidth) this.shownSig = "";
 				void this.restore(st);
 			} else if (w !== this.lastWidth) {
 				// Width changed: text wraps differently, so cut-offs and columns are re-measured.
@@ -584,7 +632,7 @@ export class Board {
 			if (!this.dragging) return;
 			this.dragging = false;
 			window.clearTimeout(this.scrubJump);
-			void this.jumpTo(this.dragIndex).then(() => {
+			void this.leap(this.dragIndex).then(() => {
 				this.root.classList.remove("is-scrubbing");
 				this.updateScrubber();
 				this.scheduleScrubHide();
@@ -596,6 +644,11 @@ export class Board {
 	}
 
 	private dragIndex = 0;
+	/** A jump of the reader's own: a rebuild that was on its way elsewhere no longer counts. */
+	private leap(index: number): Promise<boolean> {
+		this.heading = null;
+		return this.jumpTo(index);
+	}
 
 	/** While dragging: move the thumb and bubble at once; jump the board after a short pause. */
 	private dragTo(f: number): void {
@@ -606,7 +659,7 @@ export class Board {
 		this.bubble.textContent = this.labelFor(this.dragIndex);
 		window.clearTimeout(this.scrubJump);
 		this.scrubJump = window.setTimeout(() => {
-			void this.jumpTo(this.dragIndex).then(() => {
+			void this.leap(this.dragIndex).then(() => {
 				if (this.dragging) this.markMonths();
 			});
 		}, 140);
@@ -675,6 +728,8 @@ export class Board {
 	}
 
 	private onScroll(): void {
+		window.clearTimeout(this.lookTimer);
+		this.lookTimer = window.setTimeout(() => this.hidden() || this.look(), 100);
 		if (this.headroom) this.root.classList.toggle("is-under", this.scroller.scrollTop > 4);
 		if (this.dragging || !this.scrub) return;
 		this.updateScrubber();
@@ -734,28 +789,55 @@ export class Board {
 		this.tagRowKey = "";
 		this.renderTagRow();
 		if (!this.host.look) this.root.classList.remove("is-beside");
-		if (this.shown.length && !this.hidden()) this.relayout(true);
+		if (this.hidden()) {
+			this.shownSig = "";
+			this.deferred ??= this.state; // done when it is shown again
+		} else if (this.shown.length) this.relayout(true);
 	}
 
 	private relayout(force: boolean): void {
 		const n = this.wantedColumns();
 		if (!force && n === this.colCount) return;
-		const a = this.anchor();
+		const spot = this.heading ?? this.spot();
 		const keepScroll = this.scroller.scrollTop;
 		this.shownSig = "";
-		void (async () => {
-			await this.resetColumns();
-			await this.renderPinned();
-			const idx = a ? this.shown.findIndex((x) => x.id === a.id) : -1;
-			if (idx >= this.pinnedCount) await this.jumpTo(idx, a!.offset);
-			else {
-				await this.renderUpTo(BATCH);
-				this.scroller.scrollTop = keepScroll;
-			}
-		})();
+		void this.rebuild(BATCH, spot).then((done) => {
+			if (done && !this.find(spot)) this.scroller.scrollTop = keepScroll;
+		});
 	}
 
-	private async resetColumns(): Promise<void> {
+	/** Lay the list out from scratch and go to a place in it. False if a newer rebuild took over. */
+	private async rebuild(count: number, spot: Spot | null): Promise<boolean> {
+		this.heading = spot;
+		this.resetColumns();
+		const layout = this.generation;
+		await this.renderPinned();
+		if (layout !== this.generation) return false;
+		if (!(await this.goTo(spot))) await this.renderUpTo(count);
+		return true;
+	}
+	/** False if none of the spot's notes are on the board. */
+	private async goTo(spot: Spot | null): Promise<boolean> {
+		this.heading = spot;
+		const at = this.find(spot);
+		const there = !at || (await this.jumpTo(at.idx, at.offset));
+		if (there && this.heading === spot) this.heading = null;
+		return !!at;
+	}
+	/**
+	 * The note that holds a spot now, and where it goes. Mostly that is the topmost one. If that is gone, was pinned, or
+	 * went elsewhere in the list by an edit, it is the next one that kept its place among the others.
+	 */
+	private find(spot: Spot | null): { idx: number; offset: number } | null {
+		if (!spot) return null;
+		const at = new Map(this.shown.map((n, i) => [n.id, i]));
+		const here = spot.map((s) => ({ offset: s.offset, idx: at.get(s.id) ?? -1, by: (at.get(s.id) ?? 0) - s.idx })).filter((s) => s.idx >= this.pinnedCount);
+		if (!here.length) return null;
+		const moved = here.map((s) => s.by).sort((a, b) => a - b)[here.length >> 1];
+		return here.reduce((a, b) => (Math.abs(b.by - moved) < Math.abs(a.by - moved) ? b : a));
+	}
+
+	private resetColumns(): void {
 		this.generation++;
 		this.loading = false;
 		this.bigAt = [];
@@ -851,6 +933,20 @@ export class Board {
 		cards.sort(by);
 		const seen = [...new Set(cards.map((c) => c.to))];
 		for (const c of cards) cols[seen.indexOf(c.to)].appendChild(c.el);
+		// a shorter column first shows more of its notes. What is left is room in its last one, or if that is much, the picture under it
+		const tall = cols.map((c) => c.offsetHeight), most = Math.max(...tall);
+		cols.forEach((col, i) => {
+			let room = most - tall[i];
+			for (const c of (Array.from(col.children) as HTMLElement[]).reverse()) {
+				const f = this.fits.get(c), lines = f ? Math.min(f.more, Math.floor(room / f.lh)) : 0;
+				if (lines < 1) continue;
+				const was = c.offsetHeight;
+				c.dataset.lines = String(lines);
+				this.fitContent(c);
+				room -= c.offsetHeight - was;
+			}
+			col.classList.toggle("is-short", room > PANEL_ROOM);
+		});
 		cols[0].parentElement!.classList.add("is-level");
 	}
 
@@ -1197,7 +1293,7 @@ export class Board {
 	}
 
 	/** Returns true if the board was rebuilt. With an anchor, it re-centres on that note. */
-	private async applyFilter(renderCount: number, anchor: { id: string; offset: number } | null = null): Promise<boolean> {
+	private async applyFilter(renderCount: number, anchor: Spot | null = null): Promise<boolean> {
 		const run = ++this.filterRun;
 		this.markTagRow();
 		const q = this.query.trim().toLowerCase();
@@ -1236,7 +1332,7 @@ export class Board {
 	 * Put a list of notes on the board. `unread` > 0 means the list is not final yet
 	 * (that many notes are still being read). Returns true if the board was rebuilt.
 	 */
-	private async show(list: NoteRef[], q: string, run: number, renderCount: number, anchor: { id: string; offset: number } | null, unread = 0): Promise<boolean> {
+	private async show(list: NoteRef[], q: string, run: number, renderCount: number, anchor: Spot | null, unread = 0): Promise<boolean> {
 		this.shown = list;
 		const searching = unread ? `Searching ${unread} more notes…` : "";
 		// Pinned notes first, in their usual order.
@@ -1259,14 +1355,8 @@ export class Board {
 			const ids = new Set(this.all.map((n) => n.id));
 			for (const id of this.cards.keys()) if (!ids.has(id)) this.cards.delete(id);
 		}
-		if (unread) this.setStatus(searching);
-		await this.resetColumns();
-		const layout = this.generation;
-		await this.renderPinned();
-		if (layout !== this.generation) return true; // a newer rebuild took over
-		const idx = anchor ? this.shown.findIndex((n) => n.id === anchor.id) : -1;
-		if (idx >= this.pinnedCount) await this.jumpTo(idx, anchor!.offset);
-		else await this.renderUpTo(renderCount);
+		if (unread || this.shown.length) this.setStatus(searching); // before the cards, as it stands above them
+		if (!(await this.rebuild(renderCount, anchor))) return true;
 		if (run !== this.filterRun) return true;
 		if (unread) this.setStatus(searching);
 		else if (!this.shown.length) this.setStatus(q ? "No matching notes" : "", !q);
@@ -1286,17 +1376,25 @@ export class Board {
 	}
 
 	private async renderUpTo(count: number): Promise<void> {
+		const layout = this.generation;
 		let guard = 0;
-		while (this.rendered < Math.min(count, this.shown.length) && guard++ < 100) {
+		while (layout === this.generation && this.rendered < Math.min(count, this.shown.length) && guard++ < 100) {
+			if (this.loading) {
+				await this.batch; // one that scrolling asked for
+				continue;
+			}
 			const before = this.rendered;
 			await this.renderMore(count - this.rendered);
 			if (this.rendered === before) break;
 		}
 	}
 
-	private async renderMore(max = BATCH): Promise<void> {
-		if (this.loading || this.rendered >= this.shown.length || this.hidden()) return;
+	private renderMore(max = BATCH): Promise<void> {
+		if (this.loading || this.rendered >= this.shown.length || this.hidden()) return Promise.resolve();
 		this.loading = true;
+		return (this.batch = this.addBelow(max));
+	}
+	private async addBelow(max: number): Promise<void> {
 		const gen = this.generation;
 		try {
 			const start = this.rendered;
@@ -1382,9 +1480,12 @@ export class Board {
 	 * out so every column grows by the same amount (spacers absorb the remainder), and the
 	 * scroll position moves by exactly that amount, so nothing on screen shifts.
 	 */
-	async renderAbove(): Promise<void> {
-		if (this.loading || this.start <= this.pinnedCount || !this.columns.length || this.hidden()) return;
+	renderAbove(): Promise<void> {
+		if (this.loading || this.start <= this.pinnedCount || !this.columns.length || this.hidden()) return Promise.resolve();
 		this.loading = true;
+		return (this.batch = this.addAbove());
+	}
+	private async addAbove(): Promise<void> {
 		const gen = this.generation;
 		try {
 			let from = Math.max(this.pinnedCount, this.start - BATCH);
@@ -1550,37 +1651,50 @@ export class Board {
 	}
 
 	/** The topmost visible Others card and its offset from the top of the screen. */
-	anchor(): { id: string; offset: number; idx: number } | null {
+	anchor(): Spot[number] | null {
+		return this.spot(1)?.[0] ?? null;
+	}
+
+	/** The Others cards in view, the topmost in the list first, and their offsets from the top of the screen. Null at the top of the board. */
+	private spot(most = 8): Spot | null {
 		if (!this.columns.length) return null;
 		const top = this.scroller.getBoundingClientRect().top;
 		const row = this.columns[0].parentElement;
 		if (!row || row.getBoundingClientRect().top >= top) return null; // still at the top of the board
-		let best: HTMLElement | null = null;
+		const bottom = top + this.scroller.clientHeight;
+		const found: Array<{ c: HTMLElement; idx: number }> = [];
 		for (const col of this.columns) {
 			for (const c of Array.from(col.children) as HTMLElement[]) {
 				if (!c.classList.contains("yarn-card")) continue;
-				if (c.getBoundingClientRect().bottom <= top + this.headroom) continue;
-				if (!best || Number(c.dataset.idx) < Number(best.dataset.idx)) best = c;
-				break;
+				const r = c.getBoundingClientRect();
+				if (r.bottom <= top + this.headroom) continue;
+				if (r.top >= bottom && found.length) break;
+				found.push({ c, idx: Number(c.dataset.idx) });
+				if (most === 1) break;
 			}
 		}
-		return best ? { id: best.dataset.id!, offset: best.getBoundingClientRect().top - top - this.headroom, idx: Number(best.dataset.idx) } : null;
+		if (!found.length) return null;
+		return found
+			.sort((a, b) => a.idx - b.idx)
+			.slice(0, most)
+			.map(({ c, idx }) => ({ id: c.dataset.id!, offset: c.getBoundingClientRect().top - top - this.headroom, idx }));
 	}
 
 	private cardAt(index: number): HTMLElement | null {
 		return this.columnsEl.querySelector<HTMLElement>(`.yarn-card[data-idx="${index}"]`);
 	}
 
-	/** Show the board from note `index` (in the current order/filter), `offset` px below the top. */
-	async jumpTo(index: number, offset = 0): Promise<void> {
-		if (this.shown.length <= this.pinnedCount) return;
+	/** Show the board from note `index` (in the current order/filter), `offset` px below the top. False if the board was laid out anew meanwhile. */
+	async jumpTo(index: number, offset = 0): Promise<boolean> {
+		if (this.shown.length <= this.pinnedCount) return true;
+		let layout = this.generation;
 		index = Math.max(this.pinnedCount, Math.min(this.shown.length - 1, index));
 		if (!this.cardAt(index)) {
 			if (this.start === this.pinnedCount && index < this.rendered + 2 * BATCH) {
 				await this.renderUpTo(index + BATCH);
 			} else {
 				// Start a fresh window at the target; newer notes load above as you scroll up.
-				this.generation++;
+				layout = ++this.generation;
 				this.loading = false;
 				this.bigAt = [];
 				this.bigUp = [];
@@ -1590,8 +1704,14 @@ export class Board {
 					c.replaceChildren(this.spacers[i]);
 				});
 				await this.renderUpTo(index + BATCH);
+				// what stands above it on the screen
+				if (offset > 0 && layout === this.generation) {
+					if (this.loading) await this.batch;
+					await this.renderAbove();
+				}
 			}
 		}
+		if (layout !== this.generation) return false;
 		// A jump lands instantly: skip the fade-in (its 4px slide would throw off the measurement).
 		this.columnsEl.querySelectorAll(".yarn-card:not(.is-settled)").forEach((c) => c.classList.add("is-settled"));
 		const card = this.cardAt(index);
@@ -1600,6 +1720,7 @@ export class Board {
 			if (this.sentinelNear()) void this.renderMore();
 			else if (this.topNear()) void this.renderAbove();
 		});
+		return true;
 	}
 
 	/** The sentinel stands where the shortest column ends, so that more notes load before that comes into view. */
@@ -1706,13 +1827,15 @@ export class Board {
 		}
 		const card = el("div", "yarn-card");
 		card.addEventListener("animationend", () => card.classList.add("is-settled"), { once: true });
-		this.cards.set(note.id, { mtime: note.mtime, el: card });
+		const made: { mtime: number; el: HTMLElement; lacks?: string } = { mtime: note.mtime, el: card };
+		this.cards.set(note.id, made);
 		card.dataset.id = note.id;
 		card.tabIndex = 0;
 
 		if (p.image) {
 			const url = this.host.resolveImage(p.image, note.id);
-			if (url) {
+			if (!url) made.lacks = p.image;
+			else {
 				const img = el("img", "yarn-card-image", card);
 				img.loading = "lazy";
 				img.decoding = "async";
@@ -2036,7 +2159,7 @@ export class Board {
 			}
 		});
 		card.addEventListener("keydown", (e) => {
-			if (e.key === "Enter") this.host.open(id);
+			if (e.key === "Enter" && e.target === card) this.host.open(id); // on one of its buttons it is that button's
 		});
 	}
 
@@ -2071,7 +2194,7 @@ export class Board {
 			this.pendingStyle.set(id, { ...this.pendingStyle.get(id), ...patch });
 			this.restyle(id);
 			paint();
-			await this.host.setStyle(id, patch);
+			await this.saveStyle(id, patch);
 		};
 		this.sheetRepaint = paint;
 
@@ -2170,13 +2293,33 @@ export class Board {
 			overlay.focus({ preventScroll: true });
 		});
 		this.sheet = overlay;
+		this.host.sheet?.(true);
 	}
 
 	private async togglePin(id: string): Promise<void> {
 		const pinned = !this.styleOf(id).pinned;
 		this.pendingStyle.set(id, { ...this.pendingStyle.get(id), pinned });
 		await this.refresh();
-		await this.host.setStyle(id, { pinned });
+		await this.saveStyle(id, { pinned });
+	}
+
+	/** Save what was picked for a note. If that fails, the card goes back to what the note has. */
+	private async saveStyle(id: string, patch: NoteStyle): Promise<void> {
+		this.saving.set(id, (this.saving.get(id) ?? 0) + 1);
+		const saved = await this.host.setStyle(id, patch).catch(() => false);
+		const left = (this.saving.get(id) ?? 1) - 1;
+		if (left) this.saving.set(id, left);
+		else this.saving.delete(id);
+		if (saved !== false) {
+			// done, if the note has it by now. Otherwise when it does (styleChanged)
+			const now = this.host.getStyle(id), want = this.pendingStyle.get(id) ?? {};
+			if (!left && (Object.keys(want) as Array<keyof NoteStyle>).every((k) => (now[k] || undefined) === (want[k] || undefined))) this.pendingStyle.delete(id);
+			return;
+		}
+		this.pendingStyle.delete(id);
+		this.sheetRepaint?.();
+		if (!!this.styleOf(id).pinned !== this.pinnedIds.has(id)) await this.refresh();
+		else this.restyle(id);
 	}
 
 	closeSheet(): void {
@@ -2184,6 +2327,7 @@ export class Board {
 		const s = this.sheet;
 		this.sheet = null;
 		this.sheetRepaint = null;
+		this.host.sheet?.(false);
 		s.classList.remove("is-open");
 		window.setTimeout(() => s.remove(), 180);
 	}

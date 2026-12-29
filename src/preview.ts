@@ -53,7 +53,8 @@ function findImage(md: string): string | undefined {
 }
 
 export function buildPreview(md: string, title: string, maxLines = 10): Preview {
-	const body = stripFrontmatter(md).replace(/%%[\s\S]*?%%/g, "");
+	// a weave's block is how its notes are arranged, not writing
+	const body = stripFrontmatter(md).replace(/%%[\s\S]*?%%/g, "").replace(/^```weave[^\n]*\n[\s\S]*?^```[ \t]*\r?$/gm, "");
 	const lines: PreviewLine[] = [];
 	let inCode = false;
 	let lastBlank = true;

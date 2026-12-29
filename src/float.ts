@@ -327,9 +327,11 @@ export function readThread(plugin: YarnPlugin, source: TFile, text: string): Sce
 		const steps: Step[] = [];
 		let n = 0;
 		for (const b of sc.beats) {
-			if (!b.item.hidden) steps.push({ link: b.item.link, file: dest(b.item.link), lane: "", n: ++n });
-			for (const l of m.lanes)
-				for (const it of b.sides[l.id] ?? []) if (!it.hidden) steps.push({ link: it.link, file: dest(it.link), lane: l.name, n: 0 });
+			// a deleted note is left out, as in the weave, unless side notes hang on it
+			const file = dest(b.item.link);
+			const sides = m.lanes.flatMap((l) => (b.sides[l.id] ?? []).map((it) => ({ hidden: it.hidden, link: it.link, file: dest(it.link), lane: l.name, n: 0 }))).filter((s) => s.file);
+			if (!b.item.hidden && (file || sides.length)) steps.push({ link: b.item.link, file, lane: "", n: ++n });
+			steps.push(...sides.filter((s) => !s.hidden));
 		}
 		return { name: sc.name, collapsed: !!sc.collapsed, steps };
 	});
