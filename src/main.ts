@@ -35,7 +35,7 @@ import { FreshNote } from "./freshnote";
 import { NoteSheet } from "./notesheet";
 import { FAB_PRESETS, colorById } from "./palette";
 import { buildPreview, isPlaceholderTitle } from "./preview";
-import { WEAVE_SKINS, Weave, WeaveHost, WeaveUi, Written, liveSkin } from "./weave";
+import { WEAVE_SKINS, Weave, WeaveHost, WeaveSpot, WeaveUi, Written, liveSkin } from "./weave";
 import { attachFeel, openFrom } from "./feel";
 import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
 import { NotePicker, TaggedPicker } from "./pickers";
@@ -57,6 +57,8 @@ const BIG_KEY = "card-big";
 const WEAVE_ID_KEY = "weave-id";
 const WEAVE_TAG_KEY = "weave-tag";
 const CHROME_CLASS = "yarn-chrome-hidden";
+/** No header above boards and weaves, whichever tab is active: they must not change height when their tab is opened. */
+const BARE_CLASS = "yarn-bare";
 const ICON = "yarn-ball";
 /** A little ball of yarn with a loose thread (drawn on a 24×24 grid, scaled up to Obsidian's 100×100). */
 const ICON_SVG =
@@ -368,7 +370,7 @@ export default class YarnPlugin extends Plugin {
 		this.forEachWeave((v) => v.sheet?.close());
 		this.nativePlus.detach();
 		this.reclaimTopSpace(null);
-		document.body.classList.remove(CHROME_CLASS, "yarn-system-font");
+		document.body.classList.remove(CHROME_CLASS, BARE_CLASS, "yarn-system-font");
 	}
 
 	/** Obsidian's own + on Android: in a weave it adds to the weave. */
@@ -388,22 +390,26 @@ export default class YarnPlugin extends Plugin {
 		return under ?? this.app.workspace.getActiveViewOfType(WeaveView);
 	}
 
+	/** Where the reader last was in each weave, by its note's path. On a phone a note opens in the weave's place, and Back makes the weave anew. */
+	weaveSpots = new Map<string, WeaveSpot>();
+
 	/** Hide Obsidian's header and bottom bar only while a Yarn board or a weave is the active tab. */
 	updateChrome(): void {
 		const ws = this.app.workspace;
 		const active = ws.getActiveViewOfType(YarnView) ?? this.activeWeave();
 		const hide = !!active && this.settings.hideChrome;
 		document.body.classList.toggle(CHROME_CLASS, hide);
+		document.body.classList.toggle(BARE_CLASS, hide || (this.settings.hideChrome && !Platform.isMobile));
 		document.body.classList.toggle("yarn-system-font", this.settings.cardFont === "system");
 		this.reclaimTopSpace(hide ? active : null);
 		this.forEachView((v) => {
-			v.board?.updateInsets();
+			if (v.contentEl.offsetHeight) v.board?.updateInsets();
 			v.board?.updateChromeBtn();
 		});
 		this.forEachWeave((v) => {
 			v.weave?.setBottomInset(this.bottomInset());
 			v.weave?.setNativeFoot(this.nativeFoot());
-			v.weave?.setFabLift(this.statusBarLift(v.contentEl));
+			this.liftFab(v);
 			v.weave?.syncFull();
 		});
 		this.nativePlus.refresh();
@@ -610,8 +616,12 @@ export default class YarnPlugin extends Plugin {
 
 	/** Keep each + clear of the status bar as panes move and as the bar appears, goes or grows. */
 	private liftFabs(): void {
-		this.forEachView((v) => v.board?.updateInsets());
-		this.forEachWeave((v) => v.weave?.setFabLift(this.statusBarLift(v.contentEl)));
+		this.forEachView((v) => v.contentEl.offsetHeight && v.board?.updateInsets());
+		this.forEachWeave((v) => this.liftFab(v));
+	}
+	/** A weave in a background tab has no size to go by, and keeps what it had. */
+	private liftFab(v: WeaveView): void {
+		if (v.contentEl.offsetHeight) v.weave?.setFabLift(this.statusBarLift(v.contentEl));
 	}
 
 	forEachView(fn: (v: YarnView) => void): void {
@@ -1248,10 +1258,20 @@ class WeaveView extends ItemView {
 	getState(): Record<string, unknown> {
 		return { ...super.getState(), file: this.file?.path };
 	}
+	/** Obsidian asks for this just before another view takes this one's place. */
+	getEphemeralState(): Record<string, unknown> {
+		this.keepSpot();
+		return super.getEphemeralState();
+	}
+	private keepSpot(): void {
+		const spot = this.weave?.spot;
+		if (spot && this.file) this.plugin.weaveSpots.set(this.file.path, spot);
+	}
 	async setState(state: unknown, result: ViewStateResult): Promise<void> {
 		const path = (state as { file?: string } | null)?.file;
 		const f = path ? this.plugin.file(path) : null;
 		if (f && f !== this.file) {
+			this.keepSpot();
 			await this.flush();
 			this.file = f;
 			await this.loadWeave();
@@ -1259,6 +1279,7 @@ class WeaveView extends ItemView {
 		await super.setState(state, result);
 	}
 	async onClose(): Promise<void> {
+		this.keepSpot();
 		this.sheet?.close();
 		await this.flush();
 		window.clearTimeout(this.reloadTimer);
@@ -1400,6 +1421,8 @@ class WeaveView extends ItemView {
 		this.weave = new Weave(this.contentEl, host, model);
 		this.syncTheme();
 		p.updateChrome(); // also sets the bottom inset
+		const spot = p.weaveSpots.get(file.path);
+		if (spot) this.weave.goBack(spot);
 		if (dirty) this.queueSave(model);
 		// refresh the tab title
 		(this.leaf as unknown as { updateHeader?: () => void }).updateHeader?.();
@@ -1637,6 +1660,7 @@ class WeaveView extends ItemView {
 			delete flags[oldPath];
 			void this.plugin.saveSettings();
 		}
+		this.keepSpot();
 		void this.loadWeave();
 	}
 }

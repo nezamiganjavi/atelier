@@ -357,6 +357,11 @@ interface Spot {
 	/** What it was held by, and where that ended up (the page can be too short to put it back at its height). */
 	on?: { at: string; y: number };
 }
+/** Where the reader is in a weave: the notes in view, and which ones are open. Told by links and scene names, as ids are new every time a weave is read. */
+export interface WeaveSpot {
+	place: Spot;
+	open: string[];
+}
 const PLACES = `[data-beat], ${Q(".scene")} > ${Q(".zone-head")}, ${Q(".tray")}[data-tray]`;
 const placeKey = (e: HTMLElement): string => (e.dataset.beat ? "note:" + e.dataset.beat : e.dataset.tray ? "tray:" + e.dataset.tray : "scene:" + e.parentElement!.dataset.key);
 
@@ -614,6 +619,7 @@ export class Weave {
 	}
 	private onSize(): void {
 		if (!this.root.clientWidth || this.busy) return;
+		if (this.waiting) this.goBack(this.waiting);
 		this.syncFoot();
 		const narrow = this.isNarrow();
 		if (narrow === this.narrow) return;
@@ -630,6 +636,7 @@ export class Weave {
 		this.lineIo?.disconnect();
 		cancelAnimationFrame(this.raf);
 		cancelAnimationFrame(this.lineRaf);
+		cancelAnimationFrame(this.backRaf);
 		if (this.press) clearTimeout(this.press.timer);
 		this.root.remove();
 	}
@@ -740,6 +747,8 @@ export class Weave {
 			this.lineEdges();
 		});
 		this.sizeRo.observe(this.root);
+		for (const type of ["pointerdown", "touchstart", "wheel", "keydown"])
+			this.root.addEventListener(type, () => (this.returning = false), { capture: true, passive: true, signal: this.ac.signal });
 
 		for (const b of [this.board, this.shelf]) {
 			b.addEventListener("pointerdown", (e) => this.onPointerDown(e), sig);
@@ -1312,6 +1321,12 @@ export class Weave {
 				(body) => {
 					this.loading.delete(it.link);
 					this.fillText(it.link, body);
+					if (!this.returning) return;
+					cancelAnimationFrame(this.backRaf);
+					this.backRaf = requestAnimationFrame(() => {
+						if (this.returning && this.held) this.keepPlace(this.held);
+						if (!this.loading.size) this.returning = false;
+					});
 				},
 				() => this.loading.delete(it.link),
 			);
@@ -1511,6 +1526,48 @@ export class Weave {
 			y += n.offsetTop;
 		}
 		return y;
+	}
+	/** Where the reader is now, for `goBack` on a later weave of the same note. null while the view isn't on screen. */
+	get spot(): WeaveSpot | null {
+		if (this.waiting) return this.waiting;
+		const place = this.scroller.clientHeight ? this.place() : null;
+		if (!place) return null;
+		const names = this.names();
+		const seen = place.seen.flatMap((p) => (names.has(p.at) ? [{ at: names.get(p.at)!, y: p.y }] : []));
+		return { place: { seen, scroll: place.scroll }, open: [...this.openSet].flatMap((id) => names.get("note:" + id) ?? []) };
+	}
+	/** For each note and scene that `place` can hold on to, a name that is the same the next time this weave is read. */
+	private names(): Map<string, string> {
+		const m = new Map<string, string>(), used = new Map<string, number>();
+		const add = (key: string, name: string) => {
+			const n = (used.get(name) ?? 0) + 1;
+			used.set(name, n);
+			m.set(key, name + "#" + n);
+		};
+		for (const it of this.state.basket) add("note:" + it.id, "note:" + it.link);
+		this.state.scenes.forEach((sc) => {
+			add("scene:" + sc.id, "scene:" + sc.name);
+			for (const b of sc.beats) for (const it of [b.item, ...this.sideItems(this.state, b)]) add("note:" + it.id, "note:" + it.link);
+			for (const it of sc.loose) add("note:" + it.id, "note:" + it.link);
+		});
+		return m;
+	}
+	private waiting: WeaveSpot | null = null;
+	private backRaf = 0;
+	/** Going back to a spot: held on to while the notes' texts come in, until the reader moves. */
+	private returning = false;
+	goBack(spot: WeaveSpot): void {
+		this.waiting = null;
+		if (!this.scroller.clientHeight) return void (this.waiting = spot);
+		const keys = new Map(Array.from(this.names(), ([key, name]) => [name, key]));
+		const open = spot.open.flatMap((name) => keys.get(name)?.slice("note:".length) ?? []);
+		for (const id of open) this.openSet.add(id);
+		if (open.length) this.render(false);
+		const seen = spot.place.seen.flatMap((p) => (keys.has(p.at) ? [{ at: keys.get(p.at)!, y: p.y }] : []));
+		this.returning = true;
+		if (seen.length) this.keepPlace({ seen, scroll: spot.place.scroll });
+		else this.scroller.scrollTop = spot.place.scroll;
+		this.syncLine();
 	}
 	private keepPlace(place: Spot): void {
 		const now = new Map(Array.from(this.board.querySelectorAll<HTMLElement>(PLACES), (e) => [placeKey(e), e]));
@@ -1942,8 +1999,16 @@ export class Weave {
 			for (const l of looms) this.airLanes(l, 0, 0);
 			return;
 		}
-		this.centreRo ??= new ResizeObserver(() => this.centre());
+		this.centreRo ??= new ResizeObserver(() => {
+			if (!scroller.clientWidth) return;
+			// the view got another size, or its tab was opened: nothing to slide through
+			this.root.classList.add(K("is-drawing"));
+			this.centre();
+			board.getBoundingClientRect();
+			this.root.classList.remove(K("is-drawing"));
+		});
 		this.centreRo.observe(scroller);
+		if (!scroller.clientWidth) return; // in a background tab: keep everything as it was, the observer looks again when it shows
 		const grid = looms[0]?.querySelector<HTMLElement>(Q(".lanes"));
 		if (!grid) return; // every scene folded: keep the place it had
 		const cur = parseFloat(board.style.left) || 0;
