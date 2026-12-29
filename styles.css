@@ -2328,8 +2328,17 @@ body.yarn-bare .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc(78px + v
 .yw-root .yw-bar { position: relative; }
 .yw-root .yw-find { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; padding: 0 12px; background: var(--chrome); animation: yw-find-in 160ms ease-out both; }
 .yw-root .yw-find[hidden] { display: none; }
-@keyframes yw-find-in { from { opacity: 0; } }
-.yw-root .yw-find-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; max-width: 640px; height: 38px; margin: 0 auto; padding: 0 4px 0 12px; border-radius: 999px; background: var(--sunk); border: 1px solid var(--line); color: var(--muted); }
+.yw-root .yw-find.yw-is-closing { pointer-events: none; animation: yw-find-out 200ms ease-out both; }
+@keyframes yw-find-out { to { background-color: transparent; } }
+/* the field is the button on its way: only one of them is seen, and the words change while it moves */
+.yw-root .yw-bar:has(> .yw-find:not([hidden])) .yw-find-btn { opacity: 0; }
+.yw-root .yw-find :is(.yw-find-input, .yw-find-count, .yw-find-close) { animation: yw-find-words 180ms 80ms ease-out both; }
+.yw-root .yw-find.yw-is-closing :is(.yw-find-input, .yw-find-count, .yw-find-close) { animation: yw-find-words 110ms ease-in reverse both; }
+@keyframes yw-find-words { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .yw-root .yw-find, .yw-root .yw-find * { animation: none !important; } }
+.yw-root .yw-find.yw-is-closing .yw-find-list { visibility: hidden; }
+@keyframes yw-find-in { from { background-color: transparent; } }
+.yw-root .yw-find-field { flex: 1; min-width: 0; overflow: clip; display: flex; align-items: center; gap: 6px; max-width: 640px; height: 38px; margin: 0 auto; padding: 0 4px 0 12px; border-radius: 999px; background: var(--sunk); border: 1px solid var(--line); color: var(--muted); }
 .yw-root .yw-find-field:focus-within { border-color: var(--accent); }
 .yw-root .yw-find-icon { display: flex; flex: none; }
 .yw-root .yw-find-icon svg { width: 16px; height: 16px; }
@@ -2372,6 +2381,7 @@ body.yarn-bare .yarn-root.yg.is-wide .yarn-scroller { padding-top: calc(78px + v
 .yw-root.yw-root[data-skin="resonance"] .yw-find-close { font-family: var(--yg-sans); font-weight: 550; color: var(--yg-ink-2); background: var(--yg-surface); box-shadow: var(--yg-raised); transition: scale 260ms var(--yg-snap); }
 .yw-root.yw-root[data-skin="resonance"] .yw-find-close:active { scale: .94; background: var(--yg-ground); box-shadow: var(--yg-well); }
 .yw-root.yw-root[data-skin="resonance"] .yw-find-list { border: 0; border-radius: 20px; padding: 8px; background: var(--yg-solid); box-shadow: var(--yg-float); font-family: var(--yg-sans); animation: yw-find-drop 320ms var(--yg-snap) both; }
+.yw-root[data-skin="default"] .yw-find:not(.yw-is-closing) .yw-find-list { animation: yw-find-drop 220ms 90ms ease-out both; }
 @keyframes yw-find-drop { from { opacity: 0; translate: 0 -6px; } }
 .yw-root.yw-root[data-skin="resonance"] .yw-find-hit { border-radius: 13px; }
 .yw-root.yw-root[data-skin="resonance"] .yw-find-hit[aria-selected="true"] { background: var(--yg-ground); box-shadow: var(--yg-well); }
@@ -3418,6 +3428,8 @@ body.is-phone .workspace-leaf-content.yd-view, body.is-phone .yd-view > .view-he
 .yw-root[data-skin="default"] .yw-field { background: var(--yd-card); border-radius: 10px; }
 .yw-root[data-skin="default"] .yw-find { padding: 0 18px; }
 .yw-root[data-skin="default"] .yw-find-field { height: 42px; border: 0; border-radius: var(--yd-r-s); background: var(--yd-card); box-shadow: var(--yd-shadow), 0 0 0 2px color-mix(in srgb, var(--yd-accent) 55%, transparent); }
+.yw-root[data-skin="default"] .yw-find-field { transition: box-shadow 160ms ease; }
+.yw-root[data-skin="default"] .yw-find.yw-is-closing .yw-find-field { box-shadow: var(--yd-shadow), 0 0 0 0 transparent; }
 .yw-root[data-skin="default"] .yw-find-list { border: 0; border-radius: var(--yd-r); background: var(--yd-sheet); }
 .yw-root[data-skin="default"] .yw-find-hit[aria-selected="true"] { background: var(--yd-tint); box-shadow: none; }
 .yw-root[data-skin="default"] .yw-find-title { font: var(--yd-title-w) 16px/1.3 var(--yd-title); }

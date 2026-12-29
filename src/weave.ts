@@ -384,6 +384,8 @@ export class Weave {
 	private findBtn!: HTMLButtonElement;
 	/** The search field that opens over the top bar, and its list of results. */
 	private findBox: HTMLElement | null = null;
+	private findOpen = false;
+	private findMove: Animation | null = null;
 	private findInput!: HTMLInputElement;
 	private findCount!: HTMLElement;
 	private findList!: HTMLElement;
@@ -504,7 +506,7 @@ export class Weave {
 			this.hay.delete(l);
 			this.raws.delete(l);
 		}
-		if (links.length && this.findBox && !this.findBox.hidden) void this.loadHay();
+		if (links.length && this.findOpen) void this.loadHay();
 		if (this.busy) return links.forEach((l) => this.texts.delete(l)); // drawn again when the note is dropped
 		this.syncMissing();
 		for (const c of Array.from(this.root.querySelectorAll<HTMLElement>(Q(".card[data-link]")))) {
@@ -555,7 +557,6 @@ export class Weave {
 		b.replaceChildren(eyeIcon(hidden));
 		const label = hidden ? "Show side lanes" : "Hide side lanes";
 		b.setAttribute("aria-label", label);
-		b.title = label;
 		b.setAttribute("aria-pressed", String(hidden));
 	}
 
@@ -578,7 +579,6 @@ export class Weave {
 		b.replaceChildren(fullIcon(on));
 		const label = on ? "Show Obsidian toolbars" : "Hide Obsidian toolbars";
 		b.setAttribute("aria-label", label);
-		b.title = label;
 	}
 
 	setBottomInset(px: number): void {
@@ -640,6 +640,8 @@ export class Weave {
 
 	// ---------- shell ----------
 
+	// Obsidian shows an element's aria-label (or that of the nearest element around it) as its tooltip, and the browser
+	// shows its title: with both there are two. So a title only goes where nothing around it has an aria-label.
 	private build(): void {
 		const sig = { signal: this.ac.signal };
 		const bar = el("header", "bar", this.root);
@@ -656,7 +658,6 @@ export class Weave {
 		const fb0 = (this.findBtn = el("button", "btn eye find-btn", bar));
 		fb0.append(findIcon(), el("span", "btn-word", null, "Search"));
 		fb0.setAttribute("aria-label", "Find a note in this weave");
-		fb0.title = "Find a note";
 		fb0.addEventListener("click", () => this.openFind());
 		const bb = (this.basketBtn = el("button", "btn basket-btn", bar));
 		bb.hidden = true;
@@ -709,7 +710,6 @@ export class Weave {
 			b.append(lineIcon(FLOAT));
 			const label = "Float this thread on top of other apps";
 			b.setAttribute("aria-label", label);
-			b.title = label;
 			b.addEventListener("click", () => this.host.float?.());
 		}
 		if (this.host.setChromeHidden) {
@@ -760,7 +760,7 @@ export class Weave {
 		// a tap or click anywhere else puts the search away (what was typed is kept for next time)
 		window.addEventListener("pointerdown", (e) => {
 			const t = e.target as Node;
-			if (this.findBox && !this.findBox.hidden && !this.findBox.contains(t) && !this.findBtn.contains(t)) this.closeFind(false);
+			if (this.findOpen && !this.findBox!.contains(t) && !this.findBtn.contains(t)) this.closeFind(false);
 			// (a tap on the board itself is taken by the scrim, so it only puts the options away)
 			if (this.plusOpen && !this.wrap.contains(t)) this.showPlus(false);
 			if (this.lineList && !this.lineList.contains(t) && !this.line.contains(t)) this.closeLineList();
@@ -922,9 +922,9 @@ export class Weave {
 		if (!i) return;
 		const id = this.host.own?.id;
 		if (document.activeElement !== i || cleanId(i.value) === (id ?? "")) i.value = id ?? "";
-		i.title = id
+		i.setAttribute("aria-label", "Weave ID. " + (id
 			? `A note you put in a scene or snip gets the property ${triagedKey(id)}`
-			: "A short code, such as lom. The + suggests one the first time you add notes from a tag";
+			: "A short code, such as lom. The + suggests one the first time you add notes from a tag"));
 	}
 
 	private renderLanes(): void {
@@ -940,8 +940,7 @@ export class Weave {
 			i.setAttribute("aria-label", label + " lane name");
 			i.addEventListener("change", () => this.commit(() => this.renameLane(id, i.value)));
 			const x = el("button", "icon-btn", r, "×");
-			x.setAttribute("aria-label", "Remove lane " + name);
-			x.title = "Remove this lane. Its notes move to each scene's loose strip";
+			x.setAttribute("aria-label", `Remove lane ${name}. Its notes move to each scene's loose strip`);
 			x.disabled = id === "thread";
 			x.addEventListener("click", () =>
 				this.commit(() => {
@@ -1177,7 +1176,7 @@ export class Weave {
 		for (const { title, hint, path, run } of this.plusOptions()) {
 			const b = el("button", "plus-item", menu);
 			b.setAttribute("role", "menuitem");
-			b.title = hint;
+			b.setAttribute("aria-label", `${title}. ${hint}`);
 			b.append(lineIcon(path));
 			el("span", "", b, title);
 			b.addEventListener("click", () => {
@@ -1640,8 +1639,7 @@ export class Weave {
 			if (this.sdrag) s.classList.add(K("is-collapsed"), ...(this.sdrag.id === sc.id ? [K("is-slot")] : []));
 			const h = el("div", "zone-head", s);
 			const grip = el("button", "scene-grip", h);
-			grip.setAttribute("aria-label", "Move scene " + sc.name + " (drag, or use the arrow keys)");
-			grip.title = "Drag to move this scene";
+			grip.setAttribute("aria-label", "Move this scene: drag, or use the arrow keys");
 			const chev = el("button", "chev", h, "▼");
 			chev.dataset.act = "collapse";
 			chev.setAttribute("aria-label", collapsed ? "Expand scene" : "Collapse scene");
@@ -1743,8 +1741,7 @@ export class Weave {
 	private laneStrip(head: HTMLElement, loom: HTMLElement, ci: number, name: string): void {
 		const b = el("button", "strip", head);
 		el("span", "", b, name);
-		b.title = `${name}: no notes in this scene. Drag one here, or click to rename the lane`;
-		b.setAttribute("aria-label", `${name}, an empty lane. Rename it`);
+		b.setAttribute("aria-label", `${name}: no notes in this scene. Drag one here, or click to rename the lane`);
 		b.addEventListener("click", () => {
 			head.classList.add(K("naming"));
 			this.setCols(loom, this.colsOf(loom, ci));
@@ -1819,7 +1816,7 @@ export class Weave {
 				state.scenes.forEach((sc) => {
 					const b = el("button", "stop" + (sc.collapsed ? " folded" : ""), line);
 					b.dataset.scene = sc.id;
-					b.title = sc.name;
+					b.setAttribute("aria-label", sc.name);
 					el("span", "stop-name", b, sc.name);
 					this.dashes(b, sc);
 				});
@@ -1853,7 +1850,7 @@ export class Weave {
 		for (const b of beats) {
 			const m = el("i", "", d);
 			m.dataset.id = b.item.id;
-			m.title = this.shortName(b.item);
+			m.setAttribute("aria-label", this.shortName(b.item));
 			this.marks.set(b.item.id, m);
 		}
 	}
@@ -2834,7 +2831,11 @@ export class Weave {
 	openFind(): void {
 		if (!this.findBox) this.buildFind();
 		const box = this.findBox as HTMLElement;
+		const was = this.findOpen;
+		this.findOpen = true;
 		box.hidden = false;
+		box.classList.remove(K("is-closing"));
+		if (!was) this.slideFind(true);
 		this.findBtn.setAttribute("aria-expanded", "true");
 		this.findInput.focus();
 		this.findInput.select();
@@ -2843,10 +2844,34 @@ export class Weave {
 	}
 
 	private closeFind(refocus: boolean): void {
-		if (!this.findBox || this.findBox.hidden) return;
-		this.findBox.hidden = true;
+		const box = this.findBox;
+		if (!box || !this.findOpen) return;
+		this.findOpen = false;
+		box.classList.add(K("is-closing"));
+		this.slideFind(false);
 		this.findBtn.setAttribute("aria-expanded", "false");
 		if (refocus) this.findBtn.focus();
+	}
+
+	/** The search button grows into the field, from its own place to the middle of the bar, and goes back the same way. */
+	private slideFind(open: boolean): void {
+		const box = this.findBox as HTMLElement, field = box.firstElementChild as HTMLElement;
+		// where it is now, if it is still on its way
+		const now = this.findMove ? field.getBoundingClientRect() : null;
+		this.findMove?.cancel();
+		this.findMove = null;
+		const end = () => void (box.hidden = !this.findOpen);
+		if (this.reduced) return end();
+		const f = field.getBoundingClientRect(), b = this.findBtn.getBoundingClientRect();
+		const at = (r: DOMRect) => ({ maxWidth: r.width + "px", transform: `translateX(${r.left + r.width / 2 - f.left - f.width / 2}px)` });
+		const from = now ?? (open ? b : f), to = open ? f : b;
+		const move = (this.findMove = field.animate([at(from), at(to)], { duration: open ? 300 : 200, easing: "cubic-bezier(.2, .8, .2, 1)", fill: "both" }));
+		move.onfinish = () => {
+			if (this.findMove !== move) return;
+			end(); // before the field is let go, so that it isn't seen in the middle again
+			this.findMove = null;
+			move.cancel();
+		};
 	}
 
 	private buildFind(): void {
@@ -2945,7 +2970,7 @@ export class Weave {
 				}),
 			);
 			if (run !== this.hayRun) return;
-			if (this.findBox && !this.findBox.hidden && this.findInput.value.trim()) this.runFind();
+			if (this.findOpen && this.findInput.value.trim()) this.runFind();
 		}
 	}
 
