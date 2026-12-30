@@ -35,7 +35,7 @@ import { FileListWeaves } from "./filelist";
 import { FreshNote } from "./freshnote";
 import { NoteSheet } from "./notesheet";
 import { FAB_PRESETS, colorById } from "./palette";
-import { buildPreview, isPlaceholderTitle } from "./preview";
+import { weaveText, isPlaceholderTitle } from "./preview";
 import { WEAVE_SKINS, Weave, WeaveHost, WeaveSpot, WeaveUi, Written, liveSkin } from "./weave";
 import { attachFeel, openFrom } from "./feel";
 import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, relinkBlock, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
@@ -1495,11 +1495,9 @@ class WeaveView extends ItemView {
 				const name = d ? d.basename : link.split("/").pop() || link;
 				return { title: d && isPlaceholderTitle(name) ? "" : name, missing: !d, color: d ? colorById(p.getStyle(d.path).color)?.id : undefined };
 			},
-			read: async (link) => {
+			read: async (link, whole) => {
 				const d = this.dest(link);
-				if (!d) return "";
-				const pv = buildPreview(await this.app.vault.cachedRead(d), d.basename, 12);
-				return pv.lines.map((l) => (l.kind === "bullet" ? "• " : l.kind === "task" ? (l.done ? "☑ " : "☐ ") : "") + l.text).join("\n") + (pv.truncated ? " …" : "");
+				return d ? weaveText(await this.app.vault.cachedRead(d), d.basename, whole) : "";
 			},
 			// the board's search index: notes it has already read are free, and what is read here helps the board too
 			searchText: async (link) => {
