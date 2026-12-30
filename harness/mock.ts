@@ -156,6 +156,8 @@ if (res) {
 	root.dataset.ys = params.get("ys") ?? "colour";
 	(window as any).unfeel = attachFeel(root, { restAfter: () => Number(params.get("rest") ?? 0) });
 }
+// cards measured before the typefaces are read come out wrong; the plugin waits for them too
+if (look) void Promise.all(["Yarn Page", "Yarn Text", "Yarn Book", "Yarn Mona"].flatMap((f) => [`16px "${f}"`, `italic 16px "${f}"`]).map((f) => document.fonts.load(f, "aāạ"))).then(() => board.relook());
 (window as any).remount = () => {
 	board.destroy();
 	board = new Board(root, host);

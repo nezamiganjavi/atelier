@@ -452,7 +452,9 @@ export default class YarnPlugin extends Plugin {
 	/** The Default theme's typefaces are in the styles; the browser reads them on first use, and cards measured before that come out wrong. */
 	async fontsReady(): Promise<void> {
 		if (this.settings.globalTheme !== "default") return;
-		const faces = ['400 16px "Yarn Mona"', '400 16px "Yarn Book"', '400 16px "Yarn Page"', '400 16px "Yarn Text"'].map((f) => document.fonts.load(f).catch(() => []));
+		const faces = { titles: ["Yarn Page", "Yarn Text"], book: ["Yarn Book", "Yarn Mona"], cozy: ["Yarn Mona"] }[this.settings.typeface]
+			.flatMap((name) => [`16px "${name}"`, `italic 16px "${name}"`])
+			.map((f) => document.fonts.load(f, "aāạ").catch(() => [])); // plain and accented letters are in files of their own;
 		await Promise.race([Promise.all(faces), new Promise((r) => window.setTimeout(r, 500))]);
 	}
 
