@@ -114,8 +114,8 @@ interface YarnSettings {
 	cardFont: "system" | "obsidian";
 	/** The look of the whole plugin: the board, its sheets and weaves. */
 	globalTheme: "basic" | "default" | "resonance";
-	/** Default: a book serif for titles and writing, or the plainer, cozier sans for everything. */
-	defaultType: "book" | "cozy";
+	/** Default: a book serif for titles alone, for titles and writing, or a sans for everything. Up to 1.6.1 this was `defaultType`, without the first. */
+	typeface: "titles" | "book" | "cozy";
 	/** Default: what lies above the pinned notes when none has a picture: "yarn" (its paintings), "none", or "folder:" and a path. */
 	pinPicture: string;
 	/** Default: big notes on phones too. Of its own, since settings may be synced with a computer. */
@@ -169,7 +169,7 @@ const DEFAULTS: YarnSettings = {
 	nativePlus: "menu",
 	cardFont: "system",
 	globalTheme: "basic",
-	defaultType: "book",
+	typeface: "titles",
 	pinPicture: "yarn",
 	bigOnPhone: false,
 	pictureOnPhone: false,
@@ -452,7 +452,7 @@ export default class YarnPlugin extends Plugin {
 	/** The Default theme's typefaces are in the styles; the browser reads them on first use, and cards measured before that come out wrong. */
 	async fontsReady(): Promise<void> {
 		if (this.settings.globalTheme !== "default") return;
-		const faces = ['400 16px "Yarn Mona"', '400 16px "Yarn Book"'].map((f) => document.fonts.load(f).catch(() => []));
+		const faces = ['400 16px "Yarn Mona"', '400 16px "Yarn Book"', '400 16px "Yarn Page"', '400 16px "Yarn Text"'].map((f) => document.fonts.load(f).catch(() => []));
 		await Promise.race([Promise.all(faces), new Promise((r) => window.setTimeout(r, 500))]);
 	}
 
@@ -468,7 +468,7 @@ export default class YarnPlugin extends Plugin {
 		el.classList.add("yg-scope", "yd-scope");
 		el.dataset.yp = this.settings.resonancePalette;
 		el.dataset.ys = this.settings.resonanceShade === "grey" ? "grey" : "colour";
-		el.dataset.yt = this.settings.defaultType === "cozy" ? "cozy" : "book";
+		el.dataset.yt = this.settings.typeface;
 	}
 
 	private sidebarsWereOpen: { left: boolean; right: boolean } | null = null;
@@ -1359,7 +1359,7 @@ class YarnView extends ItemView {
 		this.contentEl.classList.toggle("yd", theme === "default" && !!root);
 		for (const c of ["yd-scope", "yd-view"]) this.containerEl.classList.toggle(c, theme === "default" && !!root);
 		// another look, or another typeface, takes other room: lay an open board out again
-		const look = root ? theme + (theme === "default" ? p.settings.defaultType : "") : "";
+		const look = root ? theme + (theme === "default" ? p.settings.typeface : "") : "";
 		const was = this.look;
 		this.look = look;
 		if (was && look && was !== look) void p.fontsReady().then(() => this.board?.relook());
@@ -1885,13 +1885,13 @@ class YarnSettingTab extends PluginSettingTab {
 		if (s.globalTheme === "default") {
 			new Setting(containerEl)
 				.setName("Typeface")
-				.setDesc("For the Default theme. Book: a serif for titles and writing, with a plain face for lists and buttons. Cozy: the plain face for everything.")
+				.setDesc("For the Default theme. Bookish titles: a book serif for titles, a plain face for all the rest. Book: a serif for titles and writing, with a plain face for lists and buttons. Cozy: a rounder plain face for everything.")
 				.addDropdown((d) =>
 					d
-						.addOptions({ book: "Book", cozy: "Cozy" })
-						.setValue(s.defaultType)
+						.addOptions({ titles: "Bookish titles", book: "Book", cozy: "Cozy" })
+						.setValue(s.typeface)
 						.onChange(async (v) => {
-							s.defaultType = v as YarnSettings["defaultType"];
+							s.typeface = v as YarnSettings["typeface"];
 							await save(false);
 							this.plugin.updateChrome();
 						}),
