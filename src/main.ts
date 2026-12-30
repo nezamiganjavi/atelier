@@ -59,6 +59,7 @@ const WEAVE_ID_KEY = "weave-id";
 const WEAVE_TAG_KEY = "weave-tag";
 /** Where this device keeps which notes were renamed (see noteRenamed). */
 const RENAMES = "yarn-renamed-notes";
+const HEIGHT = "yarn-picture-height";
 const CHROME_CLASS = "yarn-chrome-hidden";
 /** No header above boards and weaves, whichever tab is active: they must not change height when their tab is opened. */
 const BARE_CLASS = "yarn-bare";
@@ -122,7 +123,7 @@ interface YarnSettings {
 	bigOnPhone: boolean;
 	/** Settings may sync between devices, so whether phones show the picture is asked apart from which one it is. */
 	pictureOnPhone: boolean;
-	/** How much of the picture shows above the pinned notes, 1 being the usual. */
+	/** How much of the picture shows above the pinned notes, 1 being the usual. Only where a new device starts from: see rise. */
 	pictureRise: number;
 	/** Resonance: the colour of its light. */
 	resonancePalette: "aura" | "tide" | "ember" | "meadow";
@@ -206,6 +207,8 @@ export default class YarnPlugin extends Plugin {
 
 	async onload(): Promise<void> {
 		this.settings = this.settingsFrom(await this.loadData());
+		const height = this.rise;
+		this.rise = height; // from now on this device's own, whatever another one saves
 		this.loadRenames();
 
 		this.registerView(VIEW_TYPE, (leaf) => new YarnView(leaf, this));
@@ -837,6 +840,14 @@ export default class YarnPlugin extends Plugin {
 		return s;
 	}
 
+	/** The picture's height is kept on this device, out of the settings that may sync: what fits one screen is too long on another. */
+	get rise(): number {
+		const own: unknown = this.app.loadLocalStorage(HEIGHT);
+		return typeof own === "number" && own >= RISE.min && own <= RISE.max ? own : this.settings.pictureRise;
+	}
+	set rise(rise: number) {
+		this.app.saveLocalStorage(HEIGHT, rise);
+	}
 	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
 	}
@@ -1248,10 +1259,9 @@ class YarnView extends ItemView {
 			setStyle: (id, patch) => p.setStyle(id, patch),
 			resolveImage: (link, src) => p.resolveImage(link, src),
 			panelPicture: () => p.panelPicture(),
-			panelRise: () => p.settings.pictureRise,
+			panelRise: () => p.rise,
 			setPanelRise: (rise) => {
-				p.settings.pictureRise = rise;
-				void p.saveSettings();
+				p.rise = rise;
 				p.forEachView((view) => void (view !== this && view.board?.relook()));
 			},
 			open: (id, newTab) => {
@@ -1912,15 +1922,14 @@ class YarnSettingTab extends PluginSettingTab {
 				});
 			new Setting(containerEl)
 				.setName("Picture height")
-				.setDesc("For the Default theme. How much of the picture shows above the pinned notes, in percent of the usual. On a computer you can also drag the bottom of the picture on the board; a double click there brings the usual height back.")
+				.setDesc("For the Default theme. How much of the picture shows above the pinned notes, in percent of the usual. On a computer you can also drag the bottom of the picture on the board; a double click there brings the usual height back. Each device keeps its own height, as screens differ.")
 				.addSlider((sl) =>
 					sl
 						.setLimits(RISE.min * 100, RISE.max * 100, 5)
-						.setValue(Math.round(s.pictureRise * 100))
+						.setValue(Math.round(this.plugin.rise * 100))
 						.setDynamicTooltip()
-						.onChange(async (v) => {
-							s.pictureRise = v / 100;
-							await save(false);
+						.onChange((v) => {
+							this.plugin.rise = v / 100;
 							this.plugin.forEachView((view) => view.board?.relook());
 						}),
 				);
