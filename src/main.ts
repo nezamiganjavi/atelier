@@ -120,6 +120,8 @@ interface YarnSettings {
 	pinPicture: string;
 	/** Default: big notes on phones too. Of its own, since settings may be synced with a computer. */
 	bigOnPhone: boolean;
+	/** Settings may sync between devices, so whether phones show the picture is asked apart from which one it is. */
+	pictureOnPhone: boolean;
 	/** Resonance: the colour of its light. */
 	resonancePalette: "aura" | "tide" | "ember" | "meadow";
 	/** The shade of pressed-in shapes in Resonance: in the hue of the palette, or plain grey. */
@@ -168,6 +170,7 @@ const DEFAULTS: YarnSettings = {
 	defaultType: "book",
 	pinPicture: "yarn",
 	bigOnPhone: false,
+	pictureOnPhone: false,
 	resonancePalette: "aura",
 	resonanceShade: "colour",
 	resonanceRest: true,
@@ -1040,7 +1043,7 @@ export default class YarnPlugin extends Plugin {
 	/** Today's picture for above the pinned notes. A folder that is gone or empty gives way to Yarn's own. */
 	panelPicture(): string | null {
 		const from = this.settings.pinPicture;
-		if (from === "none") return null;
+		if (from === "none" || (Platform.isPhone && !this.settings.pictureOnPhone)) return null;
 		if (from.startsWith("folder:")) {
 			const dir = this.app.vault.getAbstractFileByPath(from.slice(7) || "/");
 			const own = dir instanceof TFolder ? dir.children.filter((f): f is TFile => f instanceof TFile && IMAGE_EXT.has(f.extension.toLowerCase())) : [];
@@ -1898,6 +1901,16 @@ class YarnSettingTab extends PluginSettingTab {
 						this.plugin.forEachView((view) => view.board?.relook());
 					});
 				});
+			new Setting(containerEl)
+				.setName("Picture on phones")
+				.setDesc("For the Default theme. Shows that picture on phones too. Off, phones have none, whatever is chosen above. Computers and tablets always follow the choice above.")
+				.addToggle((t) =>
+					t.setValue(s.pictureOnPhone).onChange(async (v) => {
+						s.pictureOnPhone = v;
+						await save(false);
+						this.plugin.forEachView((view) => view.board?.relook());
+					}),
+				);
 			new Setting(containerEl)
 				.setName("Big notes on phones")
 				.setDesc("For the Default theme. Sets some of your longer notes larger on phones, as on a computer. Computers and tablets always have them.")
