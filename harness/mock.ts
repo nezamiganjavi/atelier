@@ -94,6 +94,7 @@ for (let i = 0; i < count; i++) {
 
 const log = (msg: string) => ((document.getElementById("log") as HTMLElement).textContent = msg);
 
+let rise = Number(params.get("rise") ?? 1);
 const host: BoardHost = {
 	listNotes: () => notes.slice(),
 	read: async (id) => {
@@ -106,6 +107,8 @@ const host: BoardHost = {
 	tagLabel: (t) => (t === "lanternkeeper" ? "The Lantern Keeper, a novel" : t === "fieldnotes" ? "Field Notes" : t.toLowerCase() === "characters/lalka" ? "A Portrait of Lalka by Milād" : t.toLowerCase() === "forms" ? "Entropic Forms, or The Story of Alice" : t),
 	getTags: (id) => [...new Set((bodies.get(id) ?? "").match(/#[A-Za-z][\w/-]*/g) ?? [])].map((t) => t.slice(1)),
 	setStyle: async (id, patch) => void styles.set(id, { ...styles.get(id), ...patch }),
+	panelRise: () => rise,
+	setPanelRise: (r) => log("rise " + (rise = r)),
 	panelPicture: () => (params.has("pic") ? PAINTINGS[Number(params.get("pic"))] ?? null : PAINTINGS[0]),
 	resolveImage: (link) => (look ? "pics/" + link : null),
 	open: (id, newTab) => log("open " + id + (newTab ? " (new tab)" : "")),

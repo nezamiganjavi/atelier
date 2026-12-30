@@ -2979,23 +2979,26 @@ body.is-phone .yarn-sheet-over .cm-sizer, body.is-phone .yarn-sheet-over .markdo
 	--yd-deep: #272558; /* the panel of pinned notes, when none of them gives it a colour */
 	--yd-knit: 46%; --yd-sun-l: .84; /* how much of the flat colour lies over the knitting */
 }
+/* Dark is light seen by lamplight: one violet black in steps (page, panel, note, menu) and no outlines, since each step shows by
+   itself. A colour is deep and full, with light writing on it: the bright ones of light mode glare out of the dark. Yellow alone stays light, as a deep yellow is only mud. */
 .theme-dark .yd-scope {
-	--yd-page: #121319; --yd-card: #252835; --yd-panel: #1e1e2d; --yd-sheet: #2d2f42; --yd-flat: #262838;
-	--yd-seg: #1f212d; --yd-seg-on: #363a4e;
-	--yd-ink: #eeeff6; --yd-body: #c0c3d2; --yd-mute: #a1a5ba; --yd-done: #8d91a8;
-	--yd-line: rgba(200, 206, 255, .095); --yd-edge: rgba(205, 200, 255, .12); --yd-hover: rgba(200, 206, 255, .07);
-	--yd-box: #646980; --yd-dash: #636988; --yd-grip: #6f7592;
-	--yd-accent: #8f79f2; --yd-link: #b3a5ff;
-	--yd-strong: #eceef8; --yd-on-strong: #15161d;
-	--yd-tint: #35335a; --yd-on-tint: #efedff;
-	--yd-shadow: 0 1px 2px rgba(0, 0, 0, .25), inset 0 0 0 1px rgba(200, 206, 255, .045), inset 0 1px 0 rgba(200, 206, 255, .06);
-	--yd-raise: 0 2px 4px rgba(0, 0, 0, .3), 0 12px 28px -8px rgba(0, 0, 0, .6), inset 0 0 0 1px rgba(200, 206, 255, .09);
-	--yd-float: 0 2px 6px rgba(0, 0, 0, .3), 0 20px 50px -8px rgba(0, 0, 0, .7), inset 0 0 0 1px rgba(200, 206, 255, .08);
-	--yd-plus-shadow: 0 1px 3px rgba(0, 0, 0, .3), 0 6px 18px rgba(0, 0, 0, .35);
-	--yd-n-coral: #e9735b; --yd-n-peach: #eb9c5d; --yd-n-sand: #f3b237; --yd-n-mint: #b9c765; --yd-n-sage: #176049; --yd-n-fog: #8bbde6;
-	--yd-n-storm: #3556e4; --yd-n-dusk: #6a50d6; --yd-n-blossom: #eba9bc; --yd-n-clay: #752845; --yd-n-chalk: #444860;
-	--yd-deep: #24224a;
-	--yd-knit: 46%; --yd-sun-l: .78;
+	--yd-page: #111019; --yd-card: #27253c; --yd-panel: #1a1829; --yd-sheet: #2f2c47; --yd-flat: #232136;
+	--yd-seg: #211f2f; --yd-seg-on: #3b3752;
+	--yd-ink: #ebe9f5; --yd-body: #b9b6ca; --yd-mute: #9793ac; --yd-done: #847f9a;
+	--yd-line: rgba(206, 198, 255, .075); --yd-edge: rgba(206, 198, 255, .1); --yd-hover: rgba(206, 198, 255, .07);
+	--yd-box: #5f5a78; --yd-dash: #514c6b; --yd-grip: #68637f;
+	--yd-accent: #8a74ee; --yd-link: #b0a2fa;
+	--yd-strong: #d9d4f6; --yd-on-strong: #1c1930;
+	--yd-tint: #37315f; --yd-on-tint: #ebe7ff;
+	--yd-plus: #8468ec;
+	--yd-shadow: 0 1px 2px rgba(5, 3, 14, .3), 0 6px 16px -8px rgba(5, 3, 14, .5);
+	--yd-raise: 0 2px 4px rgba(5, 3, 14, .3), 0 14px 30px -8px rgba(5, 3, 14, .7);
+	--yd-float: 0 2px 6px rgba(5, 3, 14, .35), 0 20px 50px -8px rgba(5, 3, 14, .8), inset 0 0 0 1px rgba(206, 198, 255, .07);
+	--yd-plus-shadow: 0 1px 3px rgba(5, 3, 14, .35), 0 6px 18px rgba(5, 3, 14, .45);
+	--yd-n-coral: #bb3f35; --yd-n-peach: #b9561b; --yd-n-sand: #d79a35; --yd-n-mint: #4a7a2c; --yd-n-sage: #0f5a4c; --yd-n-fog: #266da3;
+	--yd-n-storm: #2f4bd0; --yd-n-dusk: #5f44c4; --yd-n-blossom: #b0466f; --yd-n-clay: #6b2044; --yd-n-chalk: #454168;
+	--yd-deep: #211d42;
+	--yd-knit: 46%; --yd-sun-l: .7;
 }
 
 /* --- shared: type, spacing, corners, motion --- */
@@ -3025,6 +3028,10 @@ body.is-phone .yarn-sheet-over .cm-sizer, body.is-phone .yarn-sheet-over .markdo
 	.yd-scope[data-yt="cozy"] .yw-wrap { --yd-beat-s: 14.5px; --yd-note-s: 13.5px; --yd-small-s: 13px; --yd-scene-s: 17.5px; }
 }
 
+/* light letters on dark look fatter than they are, so they are cut a little thinner */
+.theme-dark .yd-scope { --yd-title-w: 540; --yd-name-w: 460; }
+.theme-dark .yd-scope[data-yt="cozy"] { --yd-title-w: 560; --yd-name-w: 550; }
+
 /* --- shared: a note with a colour is filled with it, and its text takes the colour's own dark or light --- */
 /* (data-base: the colour of the note a wallpaper is being picked for) */
 .yd-scope :is([data-color="coral" i], [data-value="coral"], [data-base="coral" i]) { --yd-n: var(--yd-n-coral); }
@@ -3039,7 +3046,7 @@ body.is-phone .yarn-sheet-over .cm-sizer, body.is-phone .yarn-sheet-over .markdo
 .yd-scope :is([data-color="clay" i], [data-value="clay"], [data-base="clay" i]) { --yd-n: var(--yd-n-clay); }
 .yd-scope :is([data-color="chalk" i], [data-value="chalk"], [data-base="chalk" i]) { --yd-n: var(--yd-n-chalk); }
 /* the deep ones take light text, in light and dark alike */
-.yd-scope :is([data-color="sage" i], [data-color="storm" i], [data-color="dusk" i], [data-color="clay" i]), .theme-dark .yd-scope [data-color="chalk" i] { --yd-ink-l: .985; --yd-body-l: .925; --yd-mute-l: .85; --yd-ink-c: .22; }
+.yd-scope :is([data-color="sage" i], [data-color="storm" i], [data-color="dusk" i], [data-color="clay" i]), .theme-dark .yd-scope [data-color]:not([data-color="sand" i]) { --yd-ink-l: .985; --yd-body-l: .925; --yd-mute-l: .85; --yd-ink-c: .22; }
 .yarn-root.yd .yarn-card[data-color]:is([data-color="coral" i], [data-color="peach" i], [data-color="sand" i], [data-color="mint" i], [data-color="sage" i], [data-color="fog" i], [data-color="storm" i], [data-color="dusk" i], [data-color="blossom" i], [data-color="clay" i], [data-color="chalk" i]),
 .yw-root.yw-root[data-skin="default"] :is(.yw-tray, .yw-side) .yw-card[data-color], .yw-root.yw-root[data-skin="default"] .yw-ghost[data-color] {
 	--yd-ink: oklch(from var(--yd-n) var(--yd-ink-l) calc(c * var(--yd-ink-c)) h);
@@ -3150,7 +3157,7 @@ body.is-phone .workspace-leaf-content.yd-view, body.is-phone .yd-view > .view-he
 .yarn-root.yd .is-done > .yarn-checkbox { border-color: transparent; background: var(--yd-accent); color: #fff; }
 .yarn-root.yd .yarn-task.is-done .yarn-task-text { text-decoration: none; color: var(--yd-done); }
 .yarn-root.yd .yarn-bullet { padding-left: 15px; }
-.theme-dark .yarn-root.yd .yarn-card-image { filter: brightness(.88); }
+.theme-dark .yarn-root.yd :is(.yarn-card-image, .yarn-panel-picture) { filter: brightness(.83) saturate(1.1); }
 
 /* a title alone, or with a few words, is set large; a big note larger still */
 .yarn-root.yd .is-title .yarn-card-title { font-weight: var(--yd-name-w); font-size: var(--yd-short-s); line-height: 1.22; letter-spacing: -.01em; text-wrap: balance; }
@@ -3201,13 +3208,22 @@ body.is-phone .workspace-leaf-content.yd-view, body.is-phone .yd-view > .view-he
 .yarn-root.yd .yarn-panel:not(.is-bare) .yarn-card.is-lead.is-lead { --yd-n: var(--yd-deep); --yd-ink: #fff; --yd-body: rgba(255, 255, 255, .88); --yd-mute: rgba(255, 255, 255, .76); }
 
 /* a picture of the board's own, over the pinned notes */
-.yarn-root.yd .yarn-panel { isolation: isolate; }
-.yarn-root.yd .yarn-panel.has-picture { padding-top: calc(var(--yd-pic-h) * .95); background-image: none !important; }
+.yarn-root.yd .yarn-panel { isolation: isolate; --pic: calc(var(--yd-pic-h) * var(--yarn-rise, 1)); }
+/* its foot can be dragged, to show more or less of it */
+.yarn-panel-grip { display: none; }
+@media (hover: hover) and (pointer: fine) {
+	.yarn-root.yd .yarn-panel.has-picture > .yarn-panel-grip { display: grid; place-items: center; position: absolute; z-index: 1; left: 0; right: 0; top: calc(var(--pic) * .95 - 22px); height: 22px; cursor: ns-resize; touch-action: none; }
+	.yarn-root.yd .yarn-panel.has-picture:has(> .is-lead) > .yarn-panel-grip { top: calc(var(--pic) * 1.4 - 22px); }
+	.yarn-panel-grip::before { content: ""; width: 44px; height: 5px; border-radius: 3px; background: #fff; box-shadow: 0 1px 4px rgba(10, 8, 30, .45); opacity: 0; transform: scaleX(.6); transition: opacity 160ms ease, transform 260ms var(--yd-snap); }
+	.yarn-panel:hover > .yarn-panel-grip::before { opacity: .55; transform: none; }
+	.yarn-panel > .yarn-panel-grip:hover::before, .yarn-panel.is-sizing > .yarn-panel-grip::before { opacity: .95; transform: scaleX(1.25); }
+}
+.yarn-root.yd .yarn-panel.has-picture { padding-top: calc(var(--pic) * .95); background-image: none !important; }
 .yarn-root.yd .yarn-panel.has-picture:has(> .is-lead) { --yd-dusk-at: 1.55; padding-top: 0; } /* the note's words stand on the picture, so it darkens sooner */
-.yarn-root.yd .yarn-panel.has-picture > .is-lead { padding-top: calc(var(--yd-pic-h) * 1.4); } /* and the picture is part of the note */
+.yarn-root.yd .yarn-panel.has-picture > .is-lead { padding-top: calc(var(--pic) * 1.4); } /* and the picture is part of the note */
 .yarn-panel-picture { position: absolute; z-index: -2; pointer-events: none; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
 /* it only gets darker lower down, in its own colour */
-.yarn-panel.has-picture::before { content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none; mix-blend-mode: multiply; background: linear-gradient(transparent calc(var(--yd-pic-h) * .4), color-mix(in srgb, var(--yd-n) 22%, transparent) var(--yd-pic-h), color-mix(in srgb, var(--yd-n) 70%, transparent) calc(var(--yd-pic-h) * var(--yd-dusk-at, 1.9)), color-mix(in srgb, var(--yd-n) 88%, transparent)); }
+.yarn-panel.has-picture::before { content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none; mix-blend-mode: multiply; background: linear-gradient(transparent calc(var(--pic) * .4), color-mix(in srgb, var(--yd-n) 22%, transparent) var(--pic), color-mix(in srgb, var(--yd-n) 70%, transparent) calc(var(--pic) * var(--yd-dusk-at, 1.9)), color-mix(in srgb, var(--yd-n) 88%, transparent)); }
 .yarn-root.yd .yarn-panel:not(.is-bare) .is-lead > .yarn-card-image { display: none; }
 .yarn-root.yd .yarn-panel.has-tone { --yd-n: color-mix(in oklab, oklch(from var(--yarn-tone) .42 calc(c * 1.35) h) 30%, var(--yd-deep)); }
 /* or none: the pinned notes lie on the board itself, first of all */

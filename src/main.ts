@@ -26,7 +26,7 @@ import {
 	setIcon,
 	Scope,
 } from "obsidian";
-import { Board, BoardHost, BoardLook, BoardState, NoteRef, NoteStyle, SearchTiming } from "./board";
+import { Board, BoardHost, BoardLook, BoardState, NoteRef, NoteStyle, RISE, SearchTiming } from "./board";
 import { FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
 import { openSyncLog, readSyncStatus, watchSyncStatus } from "./syncstatus";
@@ -122,6 +122,8 @@ interface YarnSettings {
 	bigOnPhone: boolean;
 	/** Settings may sync between devices, so whether phones show the picture is asked apart from which one it is. */
 	pictureOnPhone: boolean;
+	/** How much of the picture shows above the pinned notes, 1 being the usual. */
+	pictureRise: number;
 	/** Resonance: the colour of its light. */
 	resonancePalette: "aura" | "tide" | "ember" | "meadow";
 	/** The shade of pressed-in shapes in Resonance: in the hue of the palette, or plain grey. */
@@ -171,6 +173,7 @@ const DEFAULTS: YarnSettings = {
 	pinPicture: "yarn",
 	bigOnPhone: false,
 	pictureOnPhone: false,
+	pictureRise: 1,
 	resonancePalette: "aura",
 	resonanceShade: "colour",
 	resonanceRest: true,
@@ -1243,6 +1246,12 @@ class YarnView extends ItemView {
 			setStyle: (id, patch) => p.setStyle(id, patch),
 			resolveImage: (link, src) => p.resolveImage(link, src),
 			panelPicture: () => p.panelPicture(),
+			panelRise: () => p.settings.pictureRise,
+			setPanelRise: (rise) => {
+				p.settings.pictureRise = rise;
+				void p.saveSettings();
+				p.forEachView((view) => void (view !== this && view.board?.relook()));
+			},
 			open: (id, newTab) => {
 				const f = p.file(id);
 				if (!f) return;
@@ -1901,6 +1910,20 @@ class YarnSettingTab extends PluginSettingTab {
 						this.plugin.forEachView((view) => view.board?.relook());
 					});
 				});
+			new Setting(containerEl)
+				.setName("Picture height")
+				.setDesc("For the Default theme. How much of the picture shows above the pinned notes, in percent of the usual. On a computer you can also drag the bottom of the picture on the board; a double click there brings the usual height back.")
+				.addSlider((sl) =>
+					sl
+						.setLimits(RISE.min * 100, RISE.max * 100, 5)
+						.setValue(Math.round(s.pictureRise * 100))
+						.setDynamicTooltip()
+						.onChange(async (v) => {
+							s.pictureRise = v / 100;
+							await save(false);
+							this.plugin.forEachView((view) => view.board?.relook());
+						}),
+				);
 			new Setting(containerEl)
 				.setName("Picture on phones")
 				.setDesc("For the Default theme. Shows that picture on phones too. Off, phones have none, whatever is chosen above. Computers and tablets always follow the choice above.")
