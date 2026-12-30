@@ -79,6 +79,9 @@ export interface BoardHost {
 	openSync?(): void;
 	/** Optional: a picture for the pinned notes' panel when none of them has one; null leaves the panel out. */
 	panelPicture?(): string | null;
+	/** Optional: how much of that picture stands clear above the pinned notes, 1 being the usual; and a new choice, dragged on the board. */
+	panelRise?(): number;
+	setPanelRise?(rise: number): void;
 	/** Optional: how the look in use lays the board out, where it differs from the usual. */
 	look?: BoardLook | null;
 	/** Optional: a search index that outlives this board (the plugin's); otherwise the board keeps its own. */
@@ -143,6 +146,8 @@ const BIG_TEXT = 280;
 const MORE_LINES = 6;
 const FEWER_LINES = 4;
 const EASE = 22;
+/** The least and the most of the panel's picture that can show above the pinned notes, 1 being the usual. */
+export const RISE = { min: 0.4, max: 3 };
 /** On the panel of pinned notes, a column's last card takes up to this much more room at its foot (px). */
 const PANEL_ROOM = 60;
 
@@ -910,6 +915,8 @@ export class Board {
 		const span = this.panelSpan;
 		const panel = (this.panel = el("div", "yarn-panel", row));
 		panel.style.width = `calc((100% - ${(n - 1) * this.gap}px) / ${n} * ${span} + ${(span - 1) * this.gap}px)`;
+		panel.style.setProperty("--yarn-rise", String(this.host.panelRise?.() ?? 1));
+		if (this.host.setPanelRise) this.bindRise(el("div", "yarn-panel-grip", panel), panel);
 		const under = this.columns.slice(0, span);
 		const fit = () => {
 			if (panel.offsetHeight) for (const c of under) c.style.marginTop = panel.offsetHeight + this.gap + "px";
@@ -918,6 +925,62 @@ export class Board {
 		this.panelObs.observe(panel);
 		const cols = el("div", "yarn-panel-cols", panel);
 		return Array.from({ length: Math.min(span, this.pinnedCount) }, () => el("div", "yarn-column", cols));
+	}
+
+	/** Dragging the foot of the panel's picture shows more or less of it; the notes below move along. A double click brings back the usual. */
+	private bindRise(grip: HTMLElement, panel: HTMLElement): void {
+		const now = () => Number(panel.style.getPropertyValue("--yarn-rise")) || 1;
+		let from: { y: number; rise: number; per: number } | null = null;
+		const set = (rise: number) => {
+			panel.style.setProperty("--yarn-rise", String(Math.round(Math.min(RISE.max, Math.max(RISE.min, rise)) * 100) / 100));
+			for (const c of this.columns.slice(0, this.panelSpan)) c.style.marginTop = panel.offsetHeight + this.gap + "px";
+			return this.alignWide();
+		};
+		const done = (hole: number) => {
+			this.host.setPanelRise!(now());
+			if (hole > EASE) this.relayout(true); // the notes share the new room out among them
+		};
+		grip.addEventListener("pointerdown", (e) => {
+			if (e.button !== 0) return;
+			e.preventDefault();
+			e.stopPropagation();
+			grip.setPointerCapture(e.pointerId);
+			// the grip stands at the picture's foot, so its place says how far one step of the height goes
+			from = { y: e.clientY, rise: now(), per: (grip.offsetTop + grip.offsetHeight) / now() };
+			panel.classList.add("is-sizing");
+		});
+		let hole = 0;
+		grip.addEventListener("pointermove", (e) => {
+			if (from) hole = set(from.rise + (e.clientY - from.y) / from.per);
+		});
+		const end = () => {
+			if (!from) return;
+			const moved = now() !== from.rise;
+			from = null;
+			panel.classList.remove("is-sizing");
+			if (moved) done(hole);
+		};
+		grip.addEventListener("pointerup", end);
+		grip.addEventListener("pointercancel", end);
+		grip.addEventListener("dblclick", () => {
+			if (now() !== 1) done(set(1));
+		});
+	}
+
+	/** After columns moved: put each note that lies over two of them below what is above it in both. Returns the largest hole that leaves. */
+	private alignWide(): number {
+		let most = 0;
+		const wide = this.columns.flatMap((c, col) => (Array.from(c.children) as HTMLElement[]).filter((e) => e.classList.contains("is-big")).map((card) => ({ card, col, top: card.offsetTop })));
+		const holds = this.columns.map((c) => Array.from(c.querySelectorAll<HTMLElement>(":scope > .yarn-hold")));
+		for (const { card, col } of wide.sort((a, b) => a.top - b.top)) {
+			const hold = holds[col + 1]?.shift();
+			if (!hold) continue;
+			const a = card.offsetTop - (parseFloat(card.style.marginTop) || 0), b = hold.offsetTop;
+			card.style.marginTop = a < b ? b - a + "px" : "";
+			hold.style.height = card.offsetHeight + Math.max(0, a - b) + "px";
+			most = Math.max(most, Math.abs(a - b));
+		}
+		return most;
 	}
 
 	/** Share the panel's notes out so its columns end as level as they can, each still in the usual order. */
@@ -2067,6 +2130,11 @@ export class Board {
 		void this.applyFilter(BATCH);
 	}
 
+	/** In the Default look a yellow note is light in dark mode too, so its wallpaper is drawn in dark ink. */
+	private staysLight(color: string | undefined): boolean {
+		return !!this.host.look?.panel && color === "sand";
+	}
+
 	private styleCard(card: HTMLElement, id: string): void {
 		const style = this.styleOf(id);
 		const dark = this.host.isDark();
@@ -2086,7 +2154,7 @@ export class Board {
 		card.style.backgroundPosition = "";
 		card.style.backgroundRepeat = "";
 		if (wp) {
-			const css = wp.css(dark);
+			const css = wp.css(dark && !this.staysLight(style.color));
 			card.classList.add("has-wallpaper");
 			card.style.backgroundImage = css.image;
 			card.style.backgroundSize = css.size;
@@ -2222,7 +2290,7 @@ export class Board {
 			const sw = el("button", "yarn-swatch yarn-swatch-wp", wpRow);
 			sw.dataset.value = w.id;
 			sw.setAttribute("aria-label", w.label);
-			const css = w.css(dark);
+			const css = w.css(dark && !this.staysLight(current().color));
 			sw.style.backgroundColor = base ?? "";
 			if (base) sw.dataset.base = current().color;
 			sw.style.backgroundImage = css.image;

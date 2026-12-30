@@ -94,6 +94,7 @@ for (let i = 0; i < count; i++) {
 
 const log = (msg: string) => ((document.getElementById("log") as HTMLElement).textContent = msg);
 
+let rise = Number(params.get("rise") ?? 1);
 const host: BoardHost = {
 	listNotes: () => notes.slice(),
 	read: async (id) => {
@@ -106,6 +107,8 @@ const host: BoardHost = {
 	tagLabel: (t) => (t === "lanternkeeper" ? "The Lantern Keeper, a novel" : t === "fieldnotes" ? "Field Notes" : t.toLowerCase() === "characters/lalka" ? "A Portrait of Lalka by Milād" : t.toLowerCase() === "forms" ? "Entropic Forms, or The Story of Alice" : t),
 	getTags: (id) => [...new Set((bodies.get(id) ?? "").match(/#[A-Za-z][\w/-]*/g) ?? [])].map((t) => t.slice(1)),
 	setStyle: async (id, patch) => void styles.set(id, { ...styles.get(id), ...patch }),
+	panelRise: () => rise,
+	setPanelRise: (r) => log("rise " + (rise = r)),
 	panelPicture: () => (params.has("pic") ? PAINTINGS[Number(params.get("pic"))] ?? null : PAINTINGS[0]),
 	resolveImage: (link) => (look ? "pics/" + link : null),
 	open: (id, newTab) => log("open " + id + (newTab ? " (new tab)" : "")),
@@ -141,7 +144,7 @@ if (params.get("hidden")) root.style.display = "none";
 let board = new Board(root, host);
 if (look) {
 	root.classList.add("yd-scope", "yd");
-	root.dataset.yt = params.get("type") ?? "book";
+	root.dataset.yt = params.get("type") ?? "titles";
 	attachFeel(root, { restAfter: () => 0 });
 }
 (window as any).board = board;
@@ -153,6 +156,8 @@ if (res) {
 	root.dataset.ys = params.get("ys") ?? "colour";
 	(window as any).unfeel = attachFeel(root, { restAfter: () => Number(params.get("rest") ?? 0) });
 }
+// cards measured before the typefaces are read come out wrong; the plugin waits for them too
+if (look) void Promise.all(["Yarn Page", "Yarn Text", "Yarn Book", "Yarn Mona"].flatMap((f) => [`16px "${f}"`, `italic 16px "${f}"`]).map((f) => document.fonts.load(f, "aāạ"))).then(() => board.relook());
 (window as any).remount = () => {
 	board.destroy();
 	board = new Board(root, host);

@@ -208,7 +208,7 @@ if (story) weave.setModel(story.model);
 if (ui.skin === "resonance" || ui.skin === "default") {
 	const app = document.getElementById("app") as HTMLElement;
 	const yw = app.querySelector<HTMLElement>(".yw-root");
-	if (yw) { yw.classList.add("yg-scope", "yd-scope"); yw.dataset.yt = params.get("type") ?? "book"; yw.dataset.yp = params.get("yp") ?? "aura"; yw.dataset.ys = params.get("ys") ?? "colour"; }
+	if (yw) { yw.classList.add("yg-scope", "yd-scope"); yw.dataset.yt = params.get("type") ?? "titles"; yw.dataset.yp = params.get("yp") ?? "aura"; yw.dataset.ys = params.get("ys") ?? "colour"; }
 	attachFeel(app, { restAfter: () => 0 });
 }
 // ?native=N: a stand-in for Obsidian's Android bar with N buttons, and its +, both over the page (&own=1: Yarn has no hold on that +)

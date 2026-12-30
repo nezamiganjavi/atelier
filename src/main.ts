@@ -26,7 +26,7 @@ import {
 	setIcon,
 	Scope,
 } from "obsidian";
-import { Board, BoardHost, BoardLook, BoardState, NoteRef, NoteStyle, SearchTiming } from "./board";
+import { Board, BoardHost, BoardLook, BoardState, NoteRef, NoteStyle, RISE, SearchTiming } from "./board";
 import { FloatWindow } from "./float";
 import { SearchIndex } from "./searchindex";
 import { openSyncLog, readSyncStatus, watchSyncStatus } from "./syncstatus";
@@ -114,14 +114,16 @@ interface YarnSettings {
 	cardFont: "system" | "obsidian";
 	/** The look of the whole plugin: the board, its sheets and weaves. */
 	globalTheme: "basic" | "default" | "resonance";
-	/** Default: a book serif for titles and writing, or the plainer, cozier sans for everything. */
-	defaultType: "book" | "cozy";
+	/** Default: a book serif for titles alone, for titles and writing, or a sans for everything. Up to 1.6.1 this was `defaultType`, without the first. */
+	typeface: "titles" | "book" | "cozy";
 	/** Default: what lies above the pinned notes when none has a picture: "yarn" (its paintings), "none", or "folder:" and a path. */
 	pinPicture: string;
 	/** Default: big notes on phones too. Of its own, since settings may be synced with a computer. */
 	bigOnPhone: boolean;
 	/** Settings may sync between devices, so whether phones show the picture is asked apart from which one it is. */
 	pictureOnPhone: boolean;
+	/** How much of the picture shows above the pinned notes, 1 being the usual. */
+	pictureRise: number;
 	/** Resonance: the colour of its light. */
 	resonancePalette: "aura" | "tide" | "ember" | "meadow";
 	/** The shade of pressed-in shapes in Resonance: in the hue of the palette, or plain grey. */
@@ -167,10 +169,11 @@ const DEFAULTS: YarnSettings = {
 	nativePlus: "menu",
 	cardFont: "system",
 	globalTheme: "basic",
-	defaultType: "book",
+	typeface: "titles",
 	pinPicture: "yarn",
 	bigOnPhone: false,
 	pictureOnPhone: false,
+	pictureRise: 1,
 	resonancePalette: "aura",
 	resonanceShade: "colour",
 	resonanceRest: true,
@@ -449,7 +452,9 @@ export default class YarnPlugin extends Plugin {
 	/** The Default theme's typefaces are in the styles; the browser reads them on first use, and cards measured before that come out wrong. */
 	async fontsReady(): Promise<void> {
 		if (this.settings.globalTheme !== "default") return;
-		const faces = ['400 16px "Yarn Mona"', '400 16px "Yarn Book"'].map((f) => document.fonts.load(f).catch(() => []));
+		const faces = { titles: ["Yarn Page", "Yarn Text"], book: ["Yarn Book", "Yarn Mona"], cozy: ["Yarn Mona"] }[this.settings.typeface]
+			.flatMap((name) => [`16px "${name}"`, `italic 16px "${name}"`])
+			.map((f) => document.fonts.load(f, "aāạ").catch(() => [])); // plain and accented letters are in files of their own;
 		await Promise.race([Promise.all(faces), new Promise((r) => window.setTimeout(r, 500))]);
 	}
 
@@ -465,7 +470,7 @@ export default class YarnPlugin extends Plugin {
 		el.classList.add("yg-scope", "yd-scope");
 		el.dataset.yp = this.settings.resonancePalette;
 		el.dataset.ys = this.settings.resonanceShade === "grey" ? "grey" : "colour";
-		el.dataset.yt = this.settings.defaultType === "cozy" ? "cozy" : "book";
+		el.dataset.yt = this.settings.typeface;
 	}
 
 	private sidebarsWereOpen: { left: boolean; right: boolean } | null = null;
@@ -1243,6 +1248,12 @@ class YarnView extends ItemView {
 			setStyle: (id, patch) => p.setStyle(id, patch),
 			resolveImage: (link, src) => p.resolveImage(link, src),
 			panelPicture: () => p.panelPicture(),
+			panelRise: () => p.settings.pictureRise,
+			setPanelRise: (rise) => {
+				p.settings.pictureRise = rise;
+				void p.saveSettings();
+				p.forEachView((view) => void (view !== this && view.board?.relook()));
+			},
 			open: (id, newTab) => {
 				const f = p.file(id);
 				if (!f) return;
@@ -1350,7 +1361,7 @@ class YarnView extends ItemView {
 		this.contentEl.classList.toggle("yd", theme === "default" && !!root);
 		for (const c of ["yd-scope", "yd-view"]) this.containerEl.classList.toggle(c, theme === "default" && !!root);
 		// another look, or another typeface, takes other room: lay an open board out again
-		const look = root ? theme + (theme === "default" ? p.settings.defaultType : "") : "";
+		const look = root ? theme + (theme === "default" ? p.settings.typeface : "") : "";
 		const was = this.look;
 		this.look = look;
 		if (was && look && was !== look) void p.fontsReady().then(() => this.board?.relook());
@@ -1876,13 +1887,13 @@ class YarnSettingTab extends PluginSettingTab {
 		if (s.globalTheme === "default") {
 			new Setting(containerEl)
 				.setName("Typeface")
-				.setDesc("For the Default theme. Book: a serif for titles and writing, with a plain face for lists and buttons. Cozy: the plain face for everything.")
+				.setDesc("For the Default theme. Bookish titles: a book serif for titles, a plain face for all the rest. Book: a serif for titles and writing, with a plain face for lists and buttons. Cozy: a rounder plain face for everything.")
 				.addDropdown((d) =>
 					d
-						.addOptions({ book: "Book", cozy: "Cozy" })
-						.setValue(s.defaultType)
+						.addOptions({ titles: "Bookish titles", book: "Book", cozy: "Cozy" })
+						.setValue(s.typeface)
 						.onChange(async (v) => {
-							s.defaultType = v as YarnSettings["defaultType"];
+							s.typeface = v as YarnSettings["typeface"];
 							await save(false);
 							this.plugin.updateChrome();
 						}),
@@ -1901,6 +1912,20 @@ class YarnSettingTab extends PluginSettingTab {
 						this.plugin.forEachView((view) => view.board?.relook());
 					});
 				});
+			new Setting(containerEl)
+				.setName("Picture height")
+				.setDesc("For the Default theme. How much of the picture shows above the pinned notes, in percent of the usual. On a computer you can also drag the bottom of the picture on the board; a double click there brings the usual height back.")
+				.addSlider((sl) =>
+					sl
+						.setLimits(RISE.min * 100, RISE.max * 100, 5)
+						.setValue(Math.round(s.pictureRise * 100))
+						.setDynamicTooltip()
+						.onChange(async (v) => {
+							s.pictureRise = v / 100;
+							await save(false);
+							this.plugin.forEachView((view) => view.board?.relook());
+						}),
+				);
 			new Setting(containerEl)
 				.setName("Picture on phones")
 				.setDesc("For the Default theme. Shows that picture on phones too. Off, phones have none, whatever is chosen above. Computers and tablets always follow the choice above.")
