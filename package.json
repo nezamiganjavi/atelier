@@ -11,15 +11,15 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/nezamiganjavi/yarn.git"
+    "url": "git+https://github.com/nezamiganjavi/atelier.git"
   },
   "keywords": [],
   "author": "",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/nezamiganjavi/yarn/issues"
+    "url": "https://github.com/nezamiganjavi/atelier/issues"
   },
-  "homepage": "https://github.com/nezamiganjavi/yarn#readme",
+  "homepage": "https://github.com/nezamiganjavi/atelier#readme",
   "devDependencies": {
     "@codemirror/commands": "^6.11.2",
     "@codemirror/state": "^6.7.6",

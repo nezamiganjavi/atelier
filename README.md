@@ -153,7 +153,7 @@ It relies on parts of Obsidian that are not documented for plugins, so an Obsidi
 ## Install with auto-updates (BRAT)
 
 1. In Obsidian, install **BRAT** from Community plugins and enable it.
-2. Open BRAT's settings, tap **Add beta plugin**, and enter `nezamiganjavi/yarn`. If the repository is private, first add a GitHub token in BRAT's settings: a fine-grained token for this repository with read-only "Contents" access.
+2. Open BRAT's settings, tap **Add beta plugin**, and enter `nezamiganjavi/atelier`. If the repository is private, first add a GitHub token in BRAT's settings: a fine-grained token for this repository with read-only "Contents" access.
 3. BRAT installs the latest release and checks for updates when Obsidian starts.
 
 ## Releasing a new version
