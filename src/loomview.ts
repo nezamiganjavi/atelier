@@ -1,5 +1,5 @@
 // Where a Loom meets Obsidian: the tab it is shown in, how it is saved, bringing in a Word document and writing one.
-import { App, Menu, Modal, Modifier, Notice, Platform, Scope, Setting, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon } from "obsidian";
+import { App, Menu, Modal, Modifier, Notice, Platform, Scope, Setting, TFile, TFolder, TextFileView, WorkspaceLeaf, normalizePath, setIcon } from "obsidian";
 import { LOOM_LOOK, Loom, LoomLook, LoomMode, MenuItem } from "./loom";
 import { Cut, Source, hasGaps, readDocx, readHtml, readPlain, spacedOut, toLoom, writeDocx } from "./docx";
 import { countWords, readLines } from "./loommodel";
@@ -260,9 +260,10 @@ function freePath(app: App, folder: string, name: string, ext: string): string {
 	return at(n);
 }
 
-export async function makeLoom(app: App, name: string, story: string): Promise<TFile> {
+/** A new Loom in the folder given, or else where Obsidian puts new notes. */
+export async function makeLoom(app: App, name: string, story: string, into?: TFolder): Promise<TFile> {
 	const clean = name.replace(/[\\/:*?"<>|#^[\]]/g, " ").replace(/\s+/g, " ").replace(/^[. ]+|[. ]+$/g, "").slice(0, 120) || "Untitled story";
-	const folder = app.fileManager.getNewFileParent(app.workspace.getActiveFile()?.path ?? "").path;
+	const folder = (into ?? app.fileManager.getNewFileParent(app.workspace.getActiveFile()?.path ?? "")).path;
 	return app.vault.create(freePath(app, folder, clean, "md"), `---\n${LOOM_KEY}: true\n---\n${story}`);
 }
 
@@ -294,8 +295,8 @@ export class LoomImport extends Modal {
 	private busy = false;
 	private hint = "";
 
-	/** `pasting` begins with what was copied last. */
-	constructor(app: App, private done: (f: TFile) => void, private pasting = false) {
+	/** `pasting` begins with what was copied last; `into` is the folder the Loom goes in. */
+	constructor(app: App, private done: (f: TFile) => void, private pasting = false, private into?: TFolder) {
 		super(app);
 	}
 	onOpen(): void {
@@ -392,7 +393,9 @@ export class LoomImport extends Modal {
 		ends.createDiv({ text: lines[0] ?? "" });
 		if (lines.length > 1) ends.createDiv({ text: lines[lines.length - 1] });
 		for (const l of source.left) el.createDiv({ cls: "lm-left", text: l });
-		new Setting(el).setName("Name").addText((t) => t.setValue(this.name).onChange((v) => (this.name = v)));
+		const named = new Setting(el).setName("Name");
+		if (this.into) named.setDesc(this.into.isRoot() ? "It goes at the top of your vault." : `It goes in ${this.into.name}.`);
+		named.addText((t) => t.setValue(this.name).onChange((v) => (this.name = v)));
 
 		const count = (cut: Cut) => {
 			const s = readLines(toLoom(source.paras, this.name, cut, this.keep).split("\n"));
@@ -424,7 +427,7 @@ export class LoomImport extends Modal {
 					if (this.busy) return;
 					this.busy = true;
 					try {
-						const f = await makeLoom(this.app, this.name, toLoom(source.paras, this.name, this.cut, this.keep));
+						const f = await makeLoom(this.app, this.name, toLoom(source.paras, this.name, this.cut, this.keep), this.into);
 						this.close();
 						this.done(f);
 					} catch (e) {

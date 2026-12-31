@@ -302,10 +302,7 @@ export default class YarnPlugin extends Plugin {
 			id: "new-loom",
 			name: "New Loom",
 			icon: "file-plus-2",
-			callback: async () => {
-				await this.openLoom(await makeLoom(this.app, "Untitled story", "# Untitled story\n"));
-				this.app.workspace.getActiveViewOfType(LoomView)?.nameIt();
-			},
+			callback: () => void this.newLoom(),
 		});
 		this.addCommand({
 			id: "export-loom",
@@ -320,6 +317,11 @@ export default class YarnPlugin extends Plugin {
 		});
 		this.registerEvent(
 			this.app.workspace.on("file-menu", (menu, f) => {
+				if (f instanceof TFolder) {
+					// beside Obsidian's own New note, New folder and the rest
+					menu.addItem((i) => i.setSection("action-primary").setTitle("New Loom").setIcon(LOOM_ICON).onClick(() => void this.newLoom(f)));
+					menu.addItem((i) => i.setSection("action-primary").setTitle("Bring a story into a Loom...").setIcon("file-text").onClick(() => new LoomImport(this.app, (l) => void this.openLoom(l), false, f).open()));
+				}
 				if (f instanceof TFile && f.extension === "md") menu.addItem((i) => i.setTitle("Open as Loom").setIcon(LOOM_ICON).onClick(() => void this.openLoom(f)));
 			}),
 		);
@@ -853,6 +855,16 @@ export default class YarnPlugin extends Plugin {
 		}
 		await ws.revealLeaf(leaf);
 		ws.setActiveLeaf(leaf, { focus: true });
+	}
+
+	async newLoom(into?: TFolder): Promise<void> {
+		try {
+			await this.openLoom(await makeLoom(this.app, "Untitled story", "# Untitled story\n", into));
+			this.app.workspace.getActiveViewOfType(LoomView)?.nameIt();
+		} catch (e) {
+			console.error("Atelier: could not make a Loom", e);
+			new Notice("The Loom could not be made.");
+		}
 	}
 
 	async openLoom(file: TFile): Promise<void> {
