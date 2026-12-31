@@ -1,6 +1,7 @@
 // Browser harness for the weave board: a mock note with links, run through the same
 // seed / parse / reconcile / save path as in Obsidian. Not shipped in the plugin.
 import { Weave, WeaveHost, WeaveUi } from "../src/weave";
+import { weaveText } from "../src/preview";
 import { attachFeel } from "../src/feel";
 import { lookWeave } from "./look-notes";
 import { addLink, cutLinks, extractLinks, findBlock, parseWeave, reconcile, replaceBlock, seedWeave, serializeWeave, unaddLink, uncutLinks, WItem, WeaveModel } from "../src/weavemodel";
@@ -42,8 +43,12 @@ const log = (msg: string) => ((document.getElementById("log") as HTMLElement).te
 // ?story=1: an invented story with several scenes and coloured notes
 const story = params.get("story") ? lookWeave() : null;
 if (story) Object.assign(BODIES, story.bodies);
+// ?long=1 makes some of its notes pages long, with lists
+if (story && params.get("long")) Object.keys(story.bodies).forEach((k, i, all) => {
+	if (i % 3 === 0) BODIES[k] = [BODIES[k], ...Array.from({ length: 4 + (i % 5) * 3 }, (_, j) => [1, 2, 3].map((n) => story.bodies[all[(i + j * 5 + n) % all.length]]).join(" ")), "- the key\n- the lamp\n- [x] the second set", "And then the last line."].join("\n\n");
+});
 
-const ui: WeaveUi = { skin: params.get("skin") ?? "snap", density: "peek", loosePos: "bottom", looseDefaultMin: false, basketPin: (params.get("pin") as WeaveUi["basketPin"]) ?? "off", timeline: params.get("line") !== "off", trayRows: params.get("rows") === "one" ? "one" : "full", showNumbers: params.get("nums") !== "off", centerThread: !!params.get("center"), width: (params.get("width") as WeaveUi["width"]) ?? "narrow", form: params.get("form") === "classic" ? undefined : "snap", carry: params.get("carry") === "live" ? "live" : "seam", defLeft: "Keep in mind", defThread: "Thread", defRight: "Texture" };
+const ui: WeaveUi = { skin: params.get("skin") ?? "snap", density: (params.get("density") as WeaveUi["density"]) ?? "peek", loosePos: "bottom", looseDefaultMin: false, basketPin: (params.get("pin") as WeaveUi["basketPin"]) ?? "off", timeline: params.get("line") !== "off", trayRows: params.get("rows") === "one" ? "one" : "full", showNumbers: params.get("nums") !== "off", centerThread: !!params.get("center"), width: (params.get("width") as WeaveUi["width"]) ?? "narrow", form: params.get("form") === "classic" ? undefined : "snap", carry: params.get("carry") === "live" ? "live" : "seam", defLeft: "Keep in mind", defThread: "Thread", defRight: "Texture" };
 const defaults = { left: ui.defLeft, thread: ui.defThread, right: ui.defRight };
 const keyOf = (l: string) => l.toLowerCase();
 
@@ -65,7 +70,7 @@ const stamps = new Set<string>();
 const host: WeaveHost = {
 	title: story?.title ?? "A Portrait of Lalka by Milād",
 	info: (link) => ({ title: /^\d{4}-/.test(link) ? "" : link, missing: !(link in BODIES), color: story?.colors[link] }),
-	read: async (link) => BODIES[link] ?? "",
+	read: async (link, whole) => weaveText(BODIES[link] ?? "", link, whole),
 	// like the plugin's search index: title and text in lowercase
 	searchText: async (link) => (link + "\n" + (BODIES[link] ?? "")).toLowerCase(),
 	noteText: async (link) => BODIES[link] ?? "",
@@ -137,7 +142,7 @@ const host: WeaveHost = {
 	},
 	float: params.get("float") ? () => log("float") : undefined, // ?float=1 shows the desktop-only button
 	ui,
-	flags: { ...(params.get("bmin") ? { "basket:closed": true } : {}), ...(params.get("hide") ? { "sides:hidden": true } : {}) },
+	flags: { ...(params.get("density") ? { ["view:" + params.get("density")]: true } : {}), ...(params.get("bmin") ? { "basket:closed": true } : {}), ...(params.get("hide") ? { "sides:hidden": true } : {}) },
 	saveUi: () => log("ui saved"),
 	isDark: () => dark,
 	chromeHidden: false,

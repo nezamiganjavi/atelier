@@ -6,7 +6,8 @@ import { contrastInk } from "./palette";
 
 export interface WeaveUi {
 	skin: string;
-	density: "titles" | "peek";
+	/** How much of each note shows: its title, a few lines too, or, on the thread and beside it, all of it. */
+	density: "titles" | "peek" | "full";
 	loosePos: "top" | "bottom";
 	looseDefaultMin: boolean;
 	/** Where the basket is: above the scenes in the page ("off"), or kept in view while they scroll, as a bar across
@@ -49,8 +50,8 @@ export interface WeaveHost {
 	title: string;
 	/** `color` is the colour the note has on the board, if it has one from the palette. */
 	info(link: string): { title: string; missing: boolean; color?: string };
-	/** Plain-text preview of the linked note. */
-	read(link: string): Promise<string>;
+	/** The linked note as plain text: its beginning, or all of it. */
+	read(link: string, whole: boolean): Promise<string>;
 	/** Optional: the linked note's text in lowercase, for finding notes by what they say. In Obsidian this is the
 	 * board's own search index, so notes it has already read cost nothing (the preview is searched otherwise). */
 	searchText?(link: string): Promise<string>;
@@ -205,6 +206,8 @@ const Q = (sel: string) => sel.replace(/\.(?=[a-zA-Z])/g, ".yw-");
 const clone = <T,>(o: T): T => JSON.parse(JSON.stringify(o));
 
 /** A folded scene's name field is only as wide as the name, where CSS can't do that itself. */
+/** Past this many characters a note without a title is set as writing in Full, and not as one large line. */
+const LONG = 160;
 const peekSize = (name: string) => Math.max(4, Math.min(40, name.length));
 const stripLabel = (lane: string) => `${lane}: no notes in this scene. Drag one here, or click to rename the lane`;
 const removeLane = (lane: string) => `Remove lane ${lane}. Its notes move to each scene's loose strip`;
@@ -216,6 +219,7 @@ function at<T>(arr: T[], k: number, shown: (x: T) => boolean): number {
 }
 
 const SIDES = "sides:hidden";
+const VIEW = "view:";
 /** Per weave: the basket is closed. (The older "basket:min" meant folded to one row, which is now a setting.) */
 const BASKET_MIN = "basket:closed";
 /** Below this width (px) the weave has no room for a basket column, and its timeline shows one scene at a time. */
@@ -319,6 +323,7 @@ const UNDO = ["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 0 11H11"];
 /** sliders-horizontal, with round knobs */
 const SLIDERS = ["M4 7.5h9", "M18.5 7.5H20", "M4 16.5h1.5", "M11 16.5h9", "M15.75 5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5Z", "M8.25 14a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5Z"];
 /** picture-in-picture-2 */
+const OPEN = ["M8 16L17 7", "M9 7h8v8"];
 const FLOAT = ["M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4", "M14 13h6a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2Z"];
 /** square-pen */
 const PEN = ["M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7", "M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"];
@@ -542,7 +547,7 @@ export class Weave {
 			else delete c.dataset.color;
 		}
 		const run = ++this.textRun;
-		const read = await Promise.all(links.filter((l) => this.texts.has(l)).map(async (l) => [l, await this.host.read(l).catch(() => null)] as const));
+		const read = await Promise.all(links.filter((l) => this.texts.has(l)).map(async (l) => [l, await this.host.read(l, this.whole).catch(() => null)] as const));
 		const fresh = read.filter((x): x is readonly [string, string] => x[1] !== null && x[1] !== this.texts.get(x[0]));
 		if (!fresh.length) return;
 		// a note was picked up meanwhile, or these were edited again: whoever draws them next reads them
@@ -690,15 +695,10 @@ export class Weave {
 		bb.addEventListener("click", () => this.toggleBasket());
 		const tools = el("div", "tools", bar);
 		const seg = el("div", "seg", tools);
-		for (const d of ["titles", "peek"] as const) {
-			const b = el("button", "", seg, d === "titles" ? "Titles" : "Peek");
+		for (const [d, word] of [["titles", "Titles"], ["peek", "Peek"], ["full", "Full"]] as const) {
+			const b = el("button", "", seg, word);
 			b.dataset.density = d;
-			b.addEventListener("click", () => {
-				this.host.ui.density = d;
-				this.host.saveUi();
-				this.syncControls();
-				this.render(true, this.place());
-			});
+			b.addEventListener("click", () => void this.setDensity(d));
 		}
 		this.undoBtn = el("button", "btn iconic", tools);
 		this.undoBtn.append(lineIcon(UNDO), el("span", "", null, "Undo"));
@@ -804,6 +804,7 @@ export class Weave {
 		b.addEventListener("change", (e) => this.onChange(e), sig);
 		this.scroller.addEventListener("scroll", () => {
 			if (this.drag) this.drag.dirty = true;
+			this.holdHeads();
 			this.markSoon();
 		}, { passive: true, signal: this.ac.signal });
 		this.scroller.addEventListener("scrollend", () => {
@@ -921,7 +922,7 @@ export class Weave {
 	private syncControls(): void {
 		const ui = this.host.ui;
 		const press = (sel: string, on: (e: HTMLElement) => boolean) => this.root.querySelectorAll<HTMLElement>(sel).forEach((b) => b.setAttribute("aria-pressed", String(on(b))));
-		press("[data-density]", (b) => b.dataset.density === ui.density);
+		press("[data-density]", (b) => b.dataset.density === this.density);
 		press("[data-skin]:not(." + K("root") + ")", (b) => b.dataset.skin === liveSkin(ui.skin));
 		press("[data-basket-pin]", (b) => b.dataset.basketPin === (ui.basketPin || "off"));
 		press("[data-width]:not(." + K("root") + ")", (b) => b.dataset.width === (ui.width || "narrow"));
@@ -1406,13 +1407,45 @@ export class Weave {
 
 	// ---------- render ----------
 
+	/** Whether `texts` holds whole notes (Full) or their beginnings. */
+	private whole = false;
+
+	/** Each weave keeps its own view. One that was never set starts from the choice they all once shared. */
+	private get density(): WeaveUi["density"] {
+		const { flags, ui } = this.host;
+		return (["titles", "peek", "full"] as const).find((d) => flags[VIEW + d]) ?? (ui.density === "titles" ? "titles" : "peek");
+	}
+	private async setDensity(d: WeaveUi["density"]): Promise<void> {
+		for (const v of ["titles", "peek", "full"]) delete this.host.flags[VIEW + v];
+		this.host.flags[VIEW + d] = true;
+		this.host.saveUi();
+		this.syncControls();
+		const whole = d === "full";
+		if (whole !== this.whole) {
+			// read first, so the notes go straight to their new heights
+			const read = await Promise.all([...new Set(allItems(this.state).map((x) => x.link))].map(async (l) => [l, await this.host.read(l, whole).catch(() => "")] as const));
+			if (this.density !== d) return; // another was pressed meanwhile
+			this.takeTexts(whole);
+			for (const [l, body] of read) this.texts.set(l, body);
+		}
+		if (this.busy) return; // drawn when the note in the air lands
+		this.render(true, this.place());
+	}
+	private takeTexts(whole: boolean): void {
+		this.whole = whole;
+		this.textRun++;
+		this.texts.clear();
+	}
+
 	private text(it: Pick<WItem, "link">): string {
 		const t = this.texts.get(it.link);
 		if (t === undefined && !this.loading.has(it.link)) {
 			this.loading.add(it.link);
-			void this.host.read(it.link).then(
+			const { whole } = this;
+			void this.host.read(it.link, whole).then(
 				(body) => {
 					this.loading.delete(it.link);
+					if (whole !== this.whole) return void (this.texts.has(it.link) || this.text(it));
 					this.fillText(it.link, body);
 					if (!this.returning) return;
 					cancelAnimationFrame(this.backRaf);
@@ -1435,6 +1468,7 @@ export class Weave {
 			const b = c.querySelector<HTMLElement>(Q(".b"));
 			if (b) b.textContent = body;
 			c.classList.toggle(K("no-body"), !body);
+			c.classList.toggle(K("is-long"), body.length > LONG);
 			// in a stretched row the card may keep its height, and still have room for more lines now
 			if (this.filling.has(c)) {
 				this.fill?.unobserve(c);
@@ -1463,12 +1497,15 @@ export class Weave {
 		if (info.color) c.dataset.color = info.color;
 		if (d && d.ids.has(it.id)) c.classList.add(K("is-carried"));
 		if (d && d.id === it.id) c.classList.add(K("is-slot"));
-		if (this.openSet.has(it.id)) c.classList.add(K("is-open"));
+		if (this.openSet.has(it.id)) {
+			c.classList.add(K("is-open"));
+		}
 		if (info.missing) c.classList.add(K("is-missing"));
 		if (it.hidden) c.classList.add(K("is-hidden"));
 		if (this.found?.id === it.id && this.found.timer) c.classList.add(K("is-found"));
 		const body = this.text(it);
 		if (!body) c.classList.add(K("no-body"));
+		if (body.length > LONG) c.classList.add(K("is-long"));
 		el("div", "grip", c);
 		if (num) el("span", "num", c, String(num));
 		if (info.title) el("div", "t", c, info.title);
@@ -1683,7 +1720,8 @@ export class Weave {
 		const lanes = hide ? [] : state.lanes;
 		const cols = [...lanes.filter((l) => l.side === "L"), { id: "thread", name: state.thread, side: "M" }, ...lanes.filter((l) => l.side === "R")];
 		const mid = cols.findIndex((c) => c.side === "M");
-		board.className = K("board " + ui.density);
+		if (this.whole !== (this.density === "full")) this.takeTexts(!this.whole); // set elsewhere: another weave, or another device
+		board.className = K("board " + this.density);
 		this.midCol = mid;
 		this.filled = cols.map((c) => c.side === "M" || state.scenes.some((sc) => sc.beats.some((b) => this.shown(b.item) && (b.sides[c.id] ?? []).some((x) => this.shown(x)))));
 		this.trayScroll.clear();
@@ -1784,6 +1822,7 @@ export class Weave {
 			if (at) [t.scrollLeft, t.scrollTop] = at;
 		}
 		this.centre(); // first, as it changes how long the page is
+		if (this.whole) board.querySelectorAll<HTMLElement>(`${Q(".cell")} ${Q(".card.is-open")}`).forEach((c) => this.headOpen(c));
 		if (this.scroller.scrollTop !== scrollAt) this.scroller.scrollTop = scrollAt;
 		board.getBoundingClientRect(); // settle the columns while nothing slides
 		this.root.classList.remove(K("is-drawing"));
@@ -2185,7 +2224,7 @@ export class Weave {
 	private fillStretched(rows: HTMLElement[]): void {
 		this.fill?.disconnect();
 		this.filling.clear();
-		if ((!["snap", "default"].includes(this.root.dataset.skin ?? "") && this.root.dataset.form !== "snap") || this.host.ui.density !== "peek" || !rows.length) return;
+		if ((!["snap", "default"].includes(this.root.dataset.skin ?? "") && this.root.dataset.form !== "snap") || this.density !== "peek" || !rows.length) return;
 		this.fill ??= new ResizeObserver((entries) => {
 			let lh = 0;
 			for (const e of entries) {
@@ -2398,8 +2437,9 @@ export class Weave {
 		g.classList.add(K("ghost"));
 		if (ids.length > 1) el("span", "more", g, "+" + (ids.length - 1));
 		this.root.appendChild(g);
+		const oy = Math.min(p.y - r.top, Math.max(12, g.offsetHeight - 14)); // held far down a long note, which is short while carried
 		if (!p.touch && p.pid !== undefined) try { g.setPointerCapture(p.pid); } catch { /* pointer already gone */ }
-		this.drag = { id: p.id, ids: new Set(ids), base: clone(this.state), key: null, t: null, ghost: g, ox: p.x - r.left, oy: p.y - r.top, x: p.x, y: p.y, sx: p.x, sy: p.y, armed: false, cool: 0, moved: false, seam: null, home: true, dirty: true, baseKey: "" };
+		this.drag = { id: p.id, ids: new Set(ids), base: clone(this.state), key: null, t: null, ghost: g, ox: p.x - r.left, oy, x: p.x, y: p.y, sx: p.x, sy: p.y, armed: false, cool: 0, moved: false, seam: null, home: true, dirty: true, baseKey: "" };
 		this.root.classList.add(K("is-dragging"));
 		if (this.host.ui.carry === "seam") {
 			this.drag.baseKey = JSON.stringify(this.state);
@@ -2674,12 +2714,57 @@ export class Weave {
 		if (!c) return this.render(true);
 		const before = this.reduced ? null : this.rects();
 		c.classList.toggle(K("is-open"), open);
-		if (!open && this.scroller.contains(c)) {
+		if (open) this.headOpen(c);
+		if (!open && this.scroller.contains(c) && !(this.whole && c.closest(Q(".cell")))) {
 			// closed from somewhere down a long note: bring its top back into view rather than leave the reader lost
 			const top = c.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top;
 			if (top < 8) this.scroller.scrollTop += top - 12;
 		}
 		if (before) this.flip(before);
+	}
+	/** In Full an opened note has its Open note button at the right end of its first line, whose words make room
+	 * for it. Down a long note, the button stays at the top of the view, in a strip with the note's name. */
+	private headOpen(c: HTMLElement): void {
+		if (!this.whole || !c.closest(Q(".cell")) || c.querySelector(Q(".head"))) return;
+		const b = c.querySelector<HTMLElement>(Q(".open"));
+		if (!b) return;
+		const h = el("div", "head");
+		const band = el("div", "band", h);
+		el("span", "", band, c.querySelector(Q(".t"))?.textContent || (c.querySelector(Q(".b"))?.textContent ?? "").slice(0, 80));
+		h.appendChild(b);
+		c.prepend(h);
+		const { paddingLeft, paddingRight } = getComputedStyle(c);
+		h.style.setProperty("--pl", paddingLeft);
+		h.style.setProperty("--pr", paddingRight);
+		if (c.offsetWidth < 300) {
+			// too narrow for words beside the title
+			c.classList.add(K("is-slim"));
+			b.setAttribute("aria-label", b.textContent || "");
+			b.replaceChildren(lineIcon(OPEN));
+		}
+		c.closest(Q(".loom"))?.classList.toggle(K("fits"), !this.tooWide(c)); // the strip can only hold on to the view if the lanes don't scroll sideways
+		this.holdHeads();
+	}
+	private tooWide(c: HTMLElement): boolean {
+		const l = c.closest<HTMLElement>(Q(".loom"));
+		return !!l && l.scrollWidth > l.clientWidth + 1;
+	}
+	/** Notes whose first line has gone past the top of the view show the strip. */
+	private holdHeads(): void {
+		if (!this.whole || !this.openSet.size) return;
+		const top = this.scroller.getBoundingClientRect().top;
+		this.board.querySelectorAll<HTMLElement>(Q(".head")).forEach((h) => {
+			const c = h.parentElement as HTMLElement;
+			const held = c.getBoundingClientRect().top < top - 6;
+			if (held === c.classList.contains(K("is-held"))) return;
+			if (held) {
+				const clear = (v: string) => v === "transparent" || /[,/] ?0\)$/.test(v);
+				let bg = getComputedStyle(c).backgroundColor;
+				if (clear(bg)) bg = getComputedStyle(c.closest(Q(".cell")) as HTMLElement, "::before").backgroundColor;
+				h.style.setProperty("--band", bg);
+			}
+			c.classList.toggle(K("is-held"), held);
+		});
 	}
 	private pressable(e: Event): HTMLElement | null {
 		const t = e.target as HTMLElement;
@@ -2726,7 +2811,7 @@ export class Weave {
 		if (this.spress) return void (this.spress = null);
 		if (this.drag) return this.endDrag(false);
 		if (!this.press) return;
-		const id = this.press.id;
+		const { id } = this.press;
 		this.clearPress();
 		this.toggleOpen(id);
 	}
@@ -3055,7 +3140,7 @@ export class Weave {
 					try {
 						if (host.searchText) this.hay.set(l, (await host.searchText(l)).normalize("NFD").replace(/\p{M}/gu, ""));
 						else {
-							const raw = plain(await host.read(l));
+							const raw = plain(await host.read(l, true));
 							const fr = fold(raw);
 							this.raws.set(l, { raw, ...fr });
 							this.hay.set(l, fr.f);

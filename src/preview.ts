@@ -103,6 +103,17 @@ export function buildPreview(md: string, title: string, maxLines = 10): Preview 
 	return { lines, image: findImage(body), truncated, length: body.trim().length };
 }
 
+/** A note as plain text for its card in a weave: the first lines, or all of it with its paragraphs apart. */
+export function weaveText(md: string, title: string, whole: boolean): string {
+	const { lines, truncated } = buildPreview(md, title, whole ? Infinity : 12);
+	const listed = (l: PreviewLine) => l.kind === "bullet" || l.kind === "task";
+	const text = lines.map((l, i) => {
+		const gap = !i ? "" : whole && !(listed(l) && listed(lines[i - 1])) ? "\n\n" : "\n";
+		return gap + (l.kind === "bullet" ? "• " : l.kind === "task" ? (l.done ? "☑ " : "☐ ") : "") + l.text;
+	});
+	return text.join("") + (truncated ? " …" : "");
+}
+
 /** Whole note (title and body, without properties and %%comments%%) as lowercase text, for searching. */
 export function searchTextOf(md: string, title: string): string {
 	return foldSearch(title + "\n" + stripFrontmatter(md).replace(/%%[\s\S]*?%%/g, ""));

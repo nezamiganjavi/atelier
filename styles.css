@@ -1303,6 +1303,22 @@ body[data-yarn-window]::after { content: ""; position: fixed; inset: 0; z-index:
 .yw-root .yw-card.yw-is-open .yw-b { display: block; color: var(--fg); }
 .yw-root .yw-card .yw-open { display: none; margin-top: 8px; border: 0; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 12px; padding: 5px 11px; }
 .yw-root .yw-card.yw-is-open .yw-open { display: inline-block; }
+/* Full: notes on the thread and beside it show all their text; loose notes and the basket stay short */
+.yw-root .yw-full .yw-cell .yw-card .yw-b { display: block; overflow: visible; }
+.yw-root:not(.yw-is-sliding) .yw-loom.yw-fits { overflow: visible; }
+.yw-root .yw-head { display: none; position: sticky; top: 0; height: 0; z-index: 3; }
+.yw-root .yw-card.yw-is-open > .yw-head { display: block; }
+.yw-root.yw-root[data-skin] .yw-card > .yw-head > .yw-open { position: absolute; top: -4px; right: -8px; margin: 0; }
+.yw-root .yw-card.yw-is-open > .yw-head ~ :is(.yw-t, .yw-num + .yw-b, .yw-grip + .yw-b)::before { content: ""; float: right; width: 96px; height: 1.6em; } /* the first line keeps clear of the button */
+.yw-root .yw-card.yw-is-open > .yw-head ~ .yw-t::before { height: 1.2em; }
+.yw-root .yw-card.yw-is-slim.yw-is-open > .yw-head ~ :is(.yw-t, .yw-num + .yw-b, .yw-grip + .yw-b)::before { width: 30px; height: 1.6em; }
+.yw-root.yw-root[data-skin] .yw-is-slim > .yw-head > .yw-open { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.yw-root .yw-head .yw-open svg { width: 17px; height: 17px; }
+.yw-root .yw-band { position: absolute; top: -16px; left: calc(var(--pl) * -1); right: calc(var(--pr) * -1); height: 58px; box-sizing: border-box; padding: 16px 110px 0 var(--pl); display: flex; align-items: center; visibility: hidden; background: var(--band); box-shadow: 0 8px 10px -9px rgba(20, 18, 60, .28); font-family: var(--font-title); font-weight: 600; font-size: 14px; color: var(--title); }
+.yw-root .yw-is-slim .yw-band { padding-right: 46px; }
+.yw-root .yw-band > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.yw-root .yw-is-held > .yw-head > .yw-band { visibility: visible; }
+.yw-root.yw-root[data-skin] .yw-card.yw-is-held > .yw-head > .yw-open { top: 6px; }
 .yw-root .yw-card.yw-is-pressing { transform: scale(.97); transition: transform .2s; }
 .yw-root .yw-grip { display: none; position: absolute; left: 0; top: 0; bottom: 0; width: 24px; touch-action: none; border-radius: var(--radius) 0 0 var(--radius); background: radial-gradient(circle, color-mix(in srgb, var(--fg) 45%, transparent) 0 1.4px, transparent 1.8px) 6px 9px / 6px 6px; background-clip: content-box; padding: 9px 8px 9px 6px; box-sizing: border-box; }
 @media (pointer: coarse) {
@@ -3346,10 +3362,15 @@ body.is-phone .workspace-leaf-content.yd-view, body.is-phone .yd-view > .view-he
 	.yw-root[data-skin="default"] .yw-eyeline { gap: 10px; }
 	.yw-root[data-skin="default"] .yw-tools { order: 1; flex: 0 1 auto; }
 	.yw-root[data-skin="default"] .yw-tools .yw-seg { margin-right: 2px; }
-	.yw-root[data-skin="default"] .yw-tools .yw-seg button { padding-inline: 10px; }
-	.yw-root[data-skin="default"] .yw-tools :is(.yw-iconic, .yw-eye) { width: 33px; }
+	.yw-root[data-skin="default"] .yw-tools .yw-seg button { padding-inline: 7px; font-size: 13px; }
+	.yw-root[data-skin="default"] .yw-tools :is(.yw-iconic, .yw-eye) { width: 30px; }
 	.yw-root[data-skin="default"] .yw-basket-btn { order: 2; margin-left: auto; padding-inline: 11px; }
 	.yw-root[data-skin="default"] .yw-peeks { padding-left: 56px; }
+}
+@container yw (max-width: 400px) { /* the narrowest phones: still one row */
+	.yw-root[data-skin="default"] .yw-tools .yw-seg button { padding-inline: 5.5px; font-size: 12.5px; }
+	.yw-root[data-skin="default"] .yw-tools { gap: 0; }
+	.yw-root[data-skin="default"] .yw-basket-btn { padding-inline: 8px; font-size: 13px; }
 }
 
 .yw-root[data-skin="default"] .yw-wrap { --thread-fr: 1.4fr; }
@@ -3420,6 +3441,9 @@ body.is-phone .workspace-leaf-content.yd-view, body.is-phone .yd-view > .view-he
 	.yw-root[data-skin="default"]:not(.yw-is-dragging) .yw-rows .yw-card:not([data-color], .yw-is-slot):hover { background-color: color-mix(in srgb, var(--yd-accent) 4%, var(--yd-card)); }
 	.yw-root[data-skin="default"]:not(.yw-is-dragging) .yw-tray .yw-card:not([data-color], .yw-is-slot):hover { background-color: var(--yd-card); }
 }
+/* in Full, a long note without a title is writing, not one large line */
+.yw-root.yw-root[data-skin="default"] .yw-full .yw-cell .yw-card.yw-is-long :is(.yw-grip, .yw-num) + .yw-b { color: var(--yd-body); font: 400 var(--yd-note-s)/1.43 var(--yd-prose); }
+.yw-root[data-skin="default"] .yw-band { font: var(--yd-title-w) var(--yd-note-s)/1.28 var(--yd-title); }
 .yw-root[data-skin="default"] .yw-card .yw-open { border-radius: 9px; font: 600 13px/1.3 var(--yd-ui); padding: 6px 12px; }
 .yw-root[data-skin="default"] .yw-ghost { background-color: var(--yd-card); }
 .theme-dark .yw-root[data-skin="default"] .yw-ghost { background-color: var(--yd-sheet); }
