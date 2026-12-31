@@ -2,10 +2,16 @@
 // Loom hides those signs, so it has to keep them right by itself: a changed line is written anew from its letters.
 
 export const B = 1, I = 2, S = 4, U = 8, H = 16;
+/** Above the formats, a letter also has the number of the comment it is under: `f` is `number * COMMENT + formats`. */
+export const COMMENT = 32;
+export const commentOf = (f: number): number => Math.floor(f / COMMENT);
+const START = (id: number) => `%%c${id}%%`, END = (id: number) => `%%/c${id}%%`;
+const ANCHOR = /%%(\/?)c([1-9]\d{0,6})%%/y;
+const SIGNS = /[*_~=\\<]|%%/;
 export interface Run { text: string; f: number }
 export interface Inline {
-	/** The formatting of each character of the line. */
-	flags: Uint8Array;
+	/** The formatting of each character of the line, and its comment. */
+	flags: Uint32Array;
 	/** 1 for a character that is only a sign, and isn't shown. */
 	hidden: Uint8Array;
 	/** Whether anything is formatted or hidden at all. */
@@ -26,11 +32,11 @@ export function readInline(s: string): Inline {
 }
 
 function parse(s: string): Inline {
-	const flags = new Uint8Array(s.length), hidden = new Uint8Array(s.length);
-	if (!/[*_~=\\<]/.test(s)) return { flags, hidden, plain: true };
+	const flags = new Uint32Array(s.length), hidden = new Uint8Array(s.length);
+	if (!SIGNS.test(s)) return { flags, hidden, plain: true };
 	const delims: Delim[] = [];
-	const under: number[] = [];
-	let plain = true;
+	const under: number[] = [], said: { id: number; from: number }[] = [];
+	let plain = true, m: RegExpExecArray | null = null;
 	const mark = (from: number, to: number, f: number) => {
 		for (let i = from; i < to; i++) flags[i] |= f;
 	};
@@ -43,6 +49,21 @@ function parse(s: string): Inline {
 		if (c === "\\" && i + 1 < s.length && ESCAPES.includes(s[i + 1])) {
 			hide(i, 1);
 			i += 2;
+		} else if (c === "%" && s[i + 1] === "%" && ((ANCHOR.lastIndex = i), (m = ANCHOR.exec(s)))) {
+			// a sign without its other half says nothing, and isn't shown either
+			const id = +m[2], end = i + m[0].length;
+			hide(i, m[0].length);
+			if (!m[1]) said.push({ id, from: end });
+			else {
+				let k = said.length - 1;
+				while (k >= 0 && said[k].id !== id) k--;
+				if (k >= 0) {
+					// of two around the same letter, the nearer one has it
+					for (let x = said[k].from; x < i; x++) if (flags[x] < COMMENT) flags[x] += id * COMMENT;
+					said.splice(k, 1);
+				}
+			}
+			i = end;
 		} else if (c === "<" && s.startsWith("<u>", i)) {
 			under.push(i);
 			i += 3;
@@ -109,7 +130,7 @@ export function toRuns(s: string, from = 0, to = s.length): Run[] {
 	}
 	return out;
 }
-export const plainText = (s: string): string => (/[*_~=\\<]/.test(s) ? toRuns(s).map((r) => r.text).join("") : s);
+export const plainText = (s: string): string => (SIGNS.test(s) ? toRuns(s).map((r) => r.text).join("") : s);
 
 /** Runs as they can be written: neighbours alike are one, and a space at the edge of a format has none. */
 export function tidy(runs: Run[]): Run[] {
@@ -180,13 +201,19 @@ export function escapeStart(s: string): string {
 
 const NEST: [number, string, string][] = [[U, "<u>", "</u>"], [H, "==", "=="], [S, "~~", "~~"], [B, "**", "**"], [I, "*", "*"]];
 function write(runs: Run[], italic: string, starts: boolean): string {
-	let out = "";
+	let out = "", said = 0;
 	const open: number[] = [];
 	const sign = (k: number, end: boolean) => (NEST[k][0] === I ? italic : NEST[k][end ? 2 : 1]);
 	runs.forEach((r, i) => {
 		// close from the inside out down to the outermost format that ends here, then open what this run has and isn't open
 		const at = open.findIndex((k) => !(r.f & NEST[k][0]));
 		if (at >= 0) while (open.length > at) out += sign(open.pop()!, true);
+		// (the signs of a comment stand outside those of a format that begins or ends with it)
+		const id = commentOf(r.f);
+		if (id !== said) {
+			out += (said ? END(said) : "") + (id ? START(id) : "");
+			said = id;
+		}
 		// what lasts longest is opened first
 		const want = NEST.map((_, k) => k).filter((k) => r.f & NEST[k][0] && !open.includes(k));
 		const lasts = (k: number) => {
@@ -202,7 +229,7 @@ function write(runs: Run[], italic: string, starts: boolean): string {
 		out += escapeText(r.text, starts && !i);
 	});
 	while (open.length) out += sign(open.pop()!, true);
-	return out;
+	return said ? out + END(said) : out;
 }
 
 const same = (a: Run[], b: Run[]) => a.length === b.length && a.every((r, i) => r.f === b[i].f && r.text === b[i].text);
@@ -230,7 +257,7 @@ export function toMarkdown(runs: Run[], starts = true): string {
 			if (same(toRuns(s), less)) return s;
 		}
 	}
-	return escapeText(t.map((r) => r.text).join(""), starts);
+	return write(tidy(t.map((r) => ({ text: r.text, f: r.f - (r.f % COMMENT) }))), "*", starts);
 }
 
 /** Where the n-th shown letter of a line is, as far left as it can be. */

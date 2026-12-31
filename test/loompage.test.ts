@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EditorSelection, EditorState, findClusterBreak, type TransactionSpec } from "@codemirror/state";
-import { apply, nudge, parts, split, storyField } from "../src/loompage";
-import { B, I, plainText, toRuns } from "../src/loominline";
+import { addComment, apply, marksInText, nudge, parts, saidEdit, saidField, split, storyField } from "../src/loompage";
+import { B, I, commentOf, plainText, toRuns } from "../src/loominline";
+import { readComment } from "../src/loomcomments";
 import { linesOf, markOf, joinNote, headingOf } from "../src/loommodel";
 
 const rng = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
@@ -37,7 +38,7 @@ const open = (s: string) => {
 	return new View(EditorState.create({ doc, extensions: parts.setup, selection: { anchor: Math.max(0, at) } })) as View & any;
 };
 /** What a reader sees: every line but the marks, without the signs. */
-const visible = (doc: string) => doc.split("\n").filter((l) => !markOf(l)).map((l) => { const p = parts.partOf(l); return plainText(p.body); });
+const visible = (doc: string) => doc.split("\n").filter((l) => !markOf(l) && !readComment(l)).map((l) => { const p = parts.partOf(l); return plainText(p.body); });
 
 test("keys at the edges of notes and scenes", () => {
 	const key = (s: string, k: "back" | "del" | "enter" | "split" | "up" | "down" | "right" | "left") => {
@@ -112,7 +113,7 @@ test("properties can't be written over", () => {
 
 test("thousands of keys: what is seen is always what was typed", () => {
 	const r = rng(99), pick = <T>(a: T[]) => a[Math.floor(r() * a.length)];
-	const start = ["## One", "He *said* that **it** was\\*", "“*No*,” she *said* to **him *twice***.", "%% note: T {sand} %%", "", "plain words here", "%% note %%", "_x_ and <u>under</u> snake_case # no", "## Two *it*", "%% note %%", "~~gone~~ ==kept==", "## Set aside %%aside%%", "%% note %%", "5 \\* 3"].join("\n");
+	const start = ["%% comment 1: Really? \\%\\% %%", "%% comment 2 done (Mireille, 2026-12-30 10:05): Two\\nlines %%", "%% reply 2: Yes %%", "## One", "He *said* that **it** was\\*", "“*No*,” she *said* to **him *twice***.", "%% note: T {sand} %%", "", "plain %%c1%%words here%%/c1%%", "%% note %%", "%%c1%%_x_ and%%/c1%% <u>un%%c2%%der</u> snake%%/c2%%_case # no", "## Two *it*", "%% note %%", "~~gone~~ ==kept==", "## Set aside %%aside%%", "%% note %%", "5 \\* 3"].join("\n");
 	let ops = 0;
 	for (let k = 0; k < 400; k++) {
 		const v = open(start);
@@ -127,7 +128,7 @@ test("thousands of keys: what is seen is always what was typed", () => {
 			const place = (pos: number) => {
 				const l = doc.lineAt(pos), p = parts.partOf(l.text);
 				let n = 0;
-				for (let i = 1; i < l.number; i++) if (!markOf(doc.line(i).text)) n++;
+				for (let i = 1; i < l.number; i++) if (!markOf(doc.line(i).text) && !readComment(doc.line(i).text)) n++;
 				return { n, i: plainText(p.body.slice(0, Math.max(0, pos - l.from - p.at))).length };
 			};
 			const off = (pos: number) => { const { n } = place(pos), l = doc.lineAt(pos), p = parts.partOf(l.text); let i = 0; for (const x of toRuns(p.body, 0, Math.max(0, pos - l.from - p.at))) i += x.text.length; return was.slice(0, n).reduce((t, x) => t + x.length + 1, 0) + i; };
@@ -140,8 +141,12 @@ test("thousands of keys: what is seen is always what was typed", () => {
 				const l = doc.lineAt(sel.to);
 				if (to > off(sel.from) && l.from + parts.partOf(l.text).at === sel.to && (headingOf(l.text) || (l.number > 1 && markOf(doc.line(l.number - 1).text)))) to--;
 				want = flat.slice(0, off(sel.from)) + c + flat.slice(to);
+				const said = whose(before);
 				v.type(c);
 				assert.equal(visible(v.text).join("\n"), want, why());
+				// every other letter keeps the comment it had
+				const now = whose(v.text), i = off(sel.from);
+				assert.equal(now.slice(0, i) + now.slice(i + c.length), said.slice(0, i) + said.slice(to), why());
 			} else if (kind < 0.8) {
 				const at = off(sel.head), line = doc.lineAt(sel.head), p = parts.partOf(line.text);
 				const edge = sel.head === line.from + p.at;
@@ -163,11 +168,66 @@ test("thousands of keys: what is seen is always what was typed", () => {
 				nudge(v, r() < 0.5 ? 1 : -1);
 				assert.deepEqual(visible(v.text).filter((x) => x.trim()).sort(), was.filter((x) => x.trim()).sort(), why());
 			}
+			assert.deepEqual(v.text.split("\n").slice(0, 3), start.split("\n").slice(0, 3), why());
 			ops++;
 		}
 	}
 	assert.ok(ops > 20000);
 	void apply; void joinNote; void linesOf; void storyField;
+});
+/** The comment of each letter seen. */
+const whose = (doc: string) => doc.split("\n").filter((l) => !markOf(l) && !readComment(l)).map((l) => toRuns(parts.partOf(l).body).map((r) => String(commentOf(r.f)).repeat(r.text.length)).join("")).join("\n");
+
+test("comments: made, answered, changed, settled and taken away", () => {
+	const v = open("---\nloom: true\n---\n## One\nThe *old gate* had dropped.\n%% note %%\nSo they lifted it.|");
+	const sel = (a: string, b = a) => [v.text.indexOf(a), v.text.lastIndexOf(b) + b.length] as const;
+	v.dispatch(addComment(v.state, ...sel("gate* had", "had"), "Which gate?\nThe north one 100%%", "2026-12-31 10:00"));
+	assert.equal(v.text, "---\nloom: true\n---\n%% comment 1 (2026-12-31 10:00): Which gate?\\nThe north one 100\\%\\% %%\n## One\nThe *old %%c1%%gate* had%%/c1%% dropped.\n%% note %%\nSo they lifted it.");
+	assert.equal(v.state.field(saidField).get(1)!.said[0].text, "Which gate?\nThe north one 100%%");
+	// the same words again: an answer. Words around them: a comment of their own beside it
+	v.dispatch(addComment(v.state, ...sel("gate*", "gate*"), "Yes", ""));
+	assert.deepEqual(v.state.field(saidField).get(1)!.said.map((s: any) => s.text), ["Which gate?\nThe north one 100%%", "Yes"]);
+	v.dispatch(addComment(v.state, ...sel("The *", "dropped"), "All of it", ""));
+	assert.match(v.text, /%%c2%%The \*old %%\/c2%%%%c1%%gate\* had%%\/c1%%%%c2%% dropped%%\/c2%%\./);
+	// over a seam
+	v.dispatch(addComment(v.state, v.text.indexOf("."), v.text.lastIndexOf("they") + 4, "Both", ""));
+	assert.ok(v.text.endsWith("%%c3%%.%%/c3%%\n%% note %%\n%%c3%%So they%%/c3%% lifted it."), v.text);
+	v.dispatch(saidEdit(v.state, 1, (t) => ({ ...t, done: true })));
+	assert.match(v.text, /%% comment 1 done \(2026/);
+	v.dispatch(saidEdit(v.state, 1, () => null));
+	v.dispatch(saidEdit(v.state, 2, () => null));
+	v.dispatch(saidEdit(v.state, 3, () => null));
+	assert.equal(v.text, "---\nloom: true\n---\n## One\nThe *old gate* had dropped.\n%% note %%\nSo they lifted it.");
+	// what is written after the words isn't under the comment; what is written in them is
+	const w = open("%% comment 1: x %%\nmy %%c1%%head|%%/c1%%. Not");
+	assert.equal(w.type("s *so*").text, "%% comment 1: x %%\nmy %%c1%%head%%/c1%%s *so*. Not");
+	const u = open("%% comment 1: x %%\nmy %%c1%%he|ad%%/c1%%.");
+	assert.equal(u.type("y").text, "%% comment 1: x %%\nmy %%c1%%heyad%%/c1%%.");
+	u.dispatch({ selection: EditorSelection.single(u.text.indexOf("heyad"), u.text.indexOf("heyad") + 5) });
+	parts.remove(u, false, false);
+	assert.equal(u.text, "%% comment 1: x %%\nmy .");
+});
+
+test("Word's [AS1] signs become comments, and only those", () => {
+	const v = open(["---", "loom: true", "---", "# T", "## A[AS3]", "out of my head[AS1] . Not “half[AS2]”  an *hour*[AS2x]", "%% note %%", "He left[1] it[B12] and went.", "%% note %%", "[1] a footnote", "[AS1]When she talks", "%% note %%", "[AS2]I’m having", "a second line of it", "[AS3] Third"].join("\n"));
+	const got = marksInText(v.state)!;
+	assert.equal(got.count, 3);
+	const was = v.text;
+	v.dispatch(got.spec);
+	assert.equal(v.text, ["---", "loom: true", "---", "%% comment 1 (AS): Third %%", "%% comment 2 (AS): When she talks %%", "%% comment 3 (AS): I’m having\\na second line of it %%", "# T", "## %%c1%%A%%/c1%%", "out of my %%c2%%head%%/c2%%. Not “%%c3%%half%%/c3%%”  an *hour*[AS2x]", "%% note %%", "He left[1] it[B12] and went.", "%% note %%", "[1] a footnote"].join("\n"));
+	assert.equal(marksInText(v.state), null);
+	assert.equal(marksInText(open("a [AS1] b\n[AS1]").state), null);
+	assert.equal(marksInText(open("[AS1] b\n[AS1] c\nd [AS1]").state), null);
+	void was;
+});
+
+test("cut words keep their comment, copied ones leave it where it is", () => {
+	const doc = "%% comment 4: x %%\nmy %%c4%%head%%/c4%% and hand", v = open(doc);
+	const t = new Map(v.state.field(saidField));
+	assert.deepEqual(parts.bringIn(v.state, ["%%c4%%head%%/c4%%"], t, true, doc.length, doc.length), { lines: ["head"], said: [] });
+	assert.deepEqual(parts.bringIn(v.state, ["%%c4%%head%%/c4%%"], t, true, 19, doc.length), { lines: ["%%c4%%head%%/c4%%"], said: [] });
+	const other = new Map([[4, { id: 4, done: false, said: [{ who: "M", when: "", text: "else" }] }]]);
+	assert.deepEqual(parts.bringIn(v.state, ["%%c4%%foot%%/c4%% %%c9%%x%%/c9%%"], other, true, doc.length, doc.length), { lines: ["%%c5%%foot%%/c5%% x"], said: ["%% comment 5 (M): else %%"] });
 });
 function findBack(s: string, at: number): number {
 	const from = s.lastIndexOf("\n", at - 1) + 1;

@@ -1,6 +1,7 @@
 // A story to and from Word. Reading takes the letters, their formatting and the headings; what a Loom can't hold
-// (pictures, comments, page setup) is counted, so that the writer is told what stayed behind in the Word file.
-import { B, H, I, Run, S, U, escapeText, plainText, toMarkdown, toRuns } from "./loominline";
+// (pictures, page setup) is counted, so that the writer is told what stayed behind in the Word file.
+import { Thread, paint, readThreads, takeMarks, threadLines } from "./loomcomments";
+import { B, COMMENT, H, I, Run, S, U, commentOf, escapeText, plainText, toMarkdown, toRuns } from "./loominline";
 import { isOrnament, readLines, writeMark } from "./loommodel";
 import { Zip, writeZip } from "./zip";
 
@@ -14,6 +15,8 @@ export interface Para {
 }
 export interface Source {
 	paras: Para[];
+	/** What is said about the letters whose number they have. */
+	comments: Thread[];
 	/** Things left behind, in words, for the writer to know. */
 	left: string[];
 }
@@ -63,7 +66,18 @@ export async function readDocx(buffer: ArrayBuffer): Promise<Source> {
 	}
 
 	const paras: Para[] = [];
-	const count = { pictures: 0, tables: 0, footnotes: 0, changes: 0, comments: 0, symbols: 0, boxes: 0 };
+	const said = readSaid(parseXml(await zip.text(dir + "comments.xml")), parseXml(await zip.text(dir + "commentsExtended.xml")));
+	/** The comments that have begun and not ended, the last one on top. */
+	const open: number[] = [];
+	const begin = (el: Element) => {
+		const id = said.numbers.get(val(el, "id") ?? "");
+		if (id) open.push(id);
+	};
+	const end = (el: Element) => {
+		const k = open.lastIndexOf(said.numbers.get(val(el, "id") ?? "") ?? 0);
+		if (k >= 0) open.splice(k, 1);
+	};
+	const count = { pictures: 0, tables: 0, footnotes: 0, changes: 0, symbols: 0, boxes: 0 };
 	const cited: Element[] = [];
 
 	const readPara = (p: Element) => {
@@ -83,7 +97,8 @@ export async function readDocx(buffer: ArrayBuffer): Promise<Source> {
 					case "r": readRun(c); break;
 					case "del": case "moveFrom": count.changes++; break;
 					case "ins": case "moveTo": count.changes++; walk(c); break;
-					case "commentRangeStart": count.comments++; break;
+					case "commentRangeStart": begin(c); break;
+					case "commentRangeEnd": end(c); break;
 					case "pPr": case "rPr": case "sdtPr": case "sdtEndPr": case "bookmarkStart": case "bookmarkEnd": case "proofErr": break;
 					case "AlternateContent": walk(kid(c, "Choice") ?? kid(c, "Fallback") ?? c); break;
 					default: walk(c);
@@ -97,7 +112,7 @@ export async function readDocx(buffer: ArrayBuffer): Promise<Source> {
 				if (!text) return;
 				if (page && runs.length) flush();
 				page = false;
-				runs.push({ text, f });
+				runs.push({ text, f: f + (open[open.length - 1] ?? 0) * COMMENT });
 			};
 			const inside = (el: Element) => {
 				for (const c of kids(el)) {
@@ -130,7 +145,13 @@ export async function readDocx(buffer: ArrayBuffer): Promise<Source> {
 						}
 						case "AlternateContent": inside(kid(c, "Choice") ?? kid(c, "Fallback") ?? c); break;
 						case "ruby": for (const x of Array.from(c.getElementsByTagNameNS(W, "rubyBase"))) kids(x, "r").forEach(readRun); break;
-						case "rPr": case "instrText": case "delText": case "delInstrText": case "fldChar": case "lastRenderedPageBreak": case "footnoteRef": case "endnoteRef": case "separator": case "annotationRef": case "commentReference": break;
+						case "rPr": case "instrText": case "delText": case "delInstrText": case "fldChar": case "lastRenderedPageBreak": case "footnoteRef": case "endnoteRef": case "separator": case "annotationRef": break;
+						case "commentReference": {
+							// where it is told of, for one that has no words of its own
+							const id = said.numbers.get(val(c, "id") ?? "");
+							if (id && !said.spots.has(id)) said.spots.set(id, { para: paras.length, at: runs.reduce((n, x) => n + x.text.length, 0) });
+							break;
+						}
 						default: inside(c);
 					}
 				}
@@ -151,6 +172,8 @@ export async function readDocx(buffer: ArrayBuffer): Promise<Source> {
 					count.tables++;
 					for (const row of Array.from(c.getElementsByTagNameNS(W, "tr"))) for (const cell of kids(row)) if (cell.localName === "tc" || cell.localName === "sdt") blocks(cell);
 					break;
+				case "commentRangeStart": begin(c); break;
+				case "commentRangeEnd": end(c); break;
 				case "sectPr": case "tcPr": case "sdtPr": case "sdtEndPr": case "del": case "moveFrom": break;
 				case "AlternateContent": blocks(kid(c, "Choice") ?? kid(c, "Fallback") ?? c); break;
 				default: blocks(c);
@@ -175,7 +198,6 @@ export async function readDocx(buffer: ArrayBuffer): Promise<Source> {
 	if (count.boxes) left.push(`${many(count.boxes, "text box was", "text boxes were")} put in the text where it stood.`);
 	if (count.footnotes) left.push(`${many(count.footnotes, "footnote is", "footnotes are")} at the end, under “Notes”.`);
 	if (count.changes) left.push("Tracked changes were taken as accepted.");
-	if (count.comments) left.push(`${many(count.comments, "comment", "comments")} stayed in the Word file.`);
 	if (count.symbols) left.push(`${many(count.symbols, "sign", "signs")} from a symbol font may look different.`);
 
 	// count the letters another way, straight from the file, and compare
@@ -183,7 +205,63 @@ export async function readDocx(buffer: ArrayBuffer): Promise<Source> {
 	let missing = 0;
 	want.forEach((n, c) => (missing += Math.max(0, n - (got.get(c) ?? 0))));
 	if (missing) left.unshift(`${missing} letters of the Word file didn’t come over. Please check the text against it.`);
-	return { paras, left };
+	return { paras, left, comments: inOrder(paras, said.threads, said.spots) };
+}
+
+/** What the comments of a Word file say, answers with what they answer. */
+function readSaid(doc: Document | null, more: Document | null) {
+	const threads = new Map<number, Thread>(), numbers = new Map<string, number>(), spots = new Map<number, { para: number; at: number }>();
+	const W14 = "http://schemas.microsoft.com/office/word/2010/wordml", W15 = "http://schemas.microsoft.com/office/word/2012/wordml";
+	const attr = (el: Element, ns: string, name: string, p: string) => el.getAttributeNS(ns, name) || el.getAttribute(p + name) || "";
+	const ex = new Map(Array.from(more?.documentElement?.children ?? []).map((e) => [attr(e, W15, "paraId", "w15:"), { up: attr(e, W15, "paraIdParent", "w15:"), done: /^(1|true)$/.test(attr(e, W15, "done", "w15:")) }]));
+	const byPara = new Map<string, number>();
+	let n = 0;
+	for (const c of kids(doc?.documentElement, "comment")) {
+		const ps = Array.from(c.getElementsByTagNameNS(W, "p")), key = ps.map((p) => attr(p, W14, "paraId", "w14:")).filter(Boolean).pop() ?? "";
+		const text = ps.map((p) => Array.from(p.getElementsByTagName("*")).map((e) => (e.namespaceURI !== W ? "" : e.localName === "t" ? e.textContent ?? "" : e.localName === "tab" ? "\t" : e.localName === "br" ? "\n" : "")).join("")).join("\n").trim();
+		const one = { who: (val(c, "author") ?? val(c, "initials") ?? "").trim(), when: (val(c, "date") ?? "").replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d).*$/, "$1 $2").replace(/^(?!\d{4}-\d\d-\d\d \d\d:\d\d$).*$/, ""), text };
+		if (!text) continue;
+		const e = ex.get(key), up = e?.up ? byPara.get(e.up) : undefined;
+		const id = up ?? ++n;
+		if (up) threads.get(up)!.said.push(one);
+		else threads.set(id, { id, done: !!e?.done, said: [one] });
+		if (key) byPara.set(key, id);
+		numbers.set(val(c, "id") ?? "", id);
+	}
+	return { threads, numbers, spots };
+}
+
+/** Numbers the comments as they come in the text, and gives each that has no letters a place near where it stood. */
+function inOrder(paras: Para[], threads: Map<number, Thread>, spots: Map<number, { para: number; at: number }>): Thread[] {
+	const has = new Set(paras.flatMap((p) => p.runs.filter((r) => r.text.trim()).map((r) => commentOf(r.f))));
+	for (const [id, t] of [...threads]) {
+		if (has.has(id)) continue;
+		const spot = spots.get(id);
+		// the word before it, in its own paragraph or the nearest one that has any
+		let k = Math.min(spot?.para ?? paras.length - 1, paras.length - 1), at = spot?.at ?? Infinity;
+		while (k > 0 && !wordsIn(paras[k]).slice(0, at).trim()) k--, (at = Infinity);
+		if (!wordsIn(paras[k] ?? { level: 0, runs: [] }).trim()) k = paras.findIndex((p) => wordsIn(p).trim()), (at = Infinity);
+		if (k < 0) continue;
+		const text = wordsIn(paras[k]), word = /\S+\s*$/.exec(text.slice(0, at)) ?? /\S+/.exec(text)!;
+		let i = 0;
+		const under = paras[k].runs.find((r) => (i += r.text.length) > word.index), other = under && threads.get(commentOf(under.f));
+		if (other) {
+			// the very words another comment is on
+			other.said.push(...t.said);
+			threads.delete(id);
+		} else {
+			paras[k].runs = paint(paras[k].runs, word.index, word.index + word[0].replace(/\s+$/, "").length, id);
+			has.add(id);
+		}
+	}
+	const to = new Map<number, number>();
+	for (const p of paras) for (const r of p.runs) {
+		const id = commentOf(r.f);
+		if (!id) continue;
+		if (!to.has(id)) to.set(id, to.size + 1);
+		r.f = (r.f % COMMENT) + to.get(id)! * COMMENT;
+	}
+	return [...to].filter(([id]) => threads.has(id)).map(([id, now]) => ({ ...threads.get(id)!, id: now }));
 }
 
 function tally(s: string, into = new Map<string, number>()): Map<string, number> {
@@ -247,8 +325,11 @@ function readLists(doc: Document | null): (numId: string, level: number) => stri
 /** Paragraphs of a page copied from Word, a browser or anywhere else. */
 export function readHtml(html: string): Source {
 	const doc = new DOMParser().parseFromString(html, "text/html");
-	const paras: Para[] = [];
+	const paras: Para[] = [], threads = takeSaid(doc);
 	let runs: Run[] = [], level = 0, bullet: string | undefined;
+	/** The passage of the last <a> that leads nowhere: Word's way of saying what a comment is on. */
+	let passage: Run[] = [], within = 0;
+	const kept: Run[] = [];
 	const BLOCK = /^(P|DIV|H[1-6]|LI|BLOCKQUOTE|TR|TD|TH|UL|OL|TABLE|SECTION|ARTICLE|PRE|HR)$/;
 	const flush = (keep: boolean) => {
 		if (keep || runs.some((r) => r.text.trim())) paras.push({ level, runs, bullet });
@@ -260,6 +341,7 @@ export function readHtml(html: string): Source {
 			if (n.nodeType === 3) {
 				const text = (n.nodeValue ?? "").replace(/[ \t\r\n]+/g, " ").replace(/\u00a0/g, " ");
 				if (text.trim() || runs.length) runs.push({ text, f });
+				if (within && runs.length) kept.push(runs[runs.length - 1]);
 				continue;
 			}
 			if (n.nodeType !== 1) continue;
@@ -271,6 +353,31 @@ export function readHtml(html: string): Source {
 				const sign = (e.textContent ?? "").trim();
 				if (/^\w+[.)]$/.test(sign)) runs.push({ text: sign + " ", f: 0 });
 				else bullet = "- ";
+				continue;
+			}
+			const said = saidBy(e);
+			if (said) {
+				// the sign of a comment, "[AS1]": it is on that passage, or on the word before
+				if (threads.has(said)) {
+					const all = runs.map((r) => r.text).join(""), word = /[^\s]+\s*$/.exec(all);
+					if (passage.length) for (const r of passage) r.f = (r.f % COMMENT) + (commentOf(r.f) || said) * COMMENT;
+					else if (word) runs = paint(runs, word.index, all.replace(/\s+$/, "").length, said);
+				} else runs.push({ text: e.textContent ?? "", f });
+				passage = [];
+				continue;
+			}
+			// (Word puts a space of its own after that sign)
+			if (/\bMsoCommentReference\b/.test(e.className) && threads.size && !(e.textContent ?? "").replace(/\[[^\]]*\]/g, "").trim()) {
+				for (const a of Array.from(e.querySelectorAll("a"))) if (saidBy(a)) walk({ childNodes: [a] } as unknown as Node, f);
+				continue;
+			}
+			if (/mso-special-character:\s*comment/i.test(st)) continue;
+			if (tag === "A" && !e.getAttribute("href") && !e.getAttribute("name")) {
+				const from = kept.length;
+				within++;
+				walk(e, f);
+				within--;
+				passage = kept.slice(from);
 				continue;
 			}
 			let g = f;
@@ -309,10 +416,33 @@ export function readHtml(html: string): Source {
 	};
 	walk(doc.body, 0);
 	flush(false);
-	return { paras, left: [] };
+	return withMarks(paras, inOrder(paras, threads, new Map()));
+}
+const saidBy = (e: HTMLElement): number => (e.tagName === "A" ? +(/_msocom_(\d{1,6})$/.exec(e.getAttribute("href") ?? "")?.[1] ?? 0) : 0);
+/** Takes the list of comments Word puts under what was copied out of the page, and reads it. */
+function takeSaid(doc: Document): Map<number, Thread> {
+	const out = new Map<number, Thread>();
+	for (const box of Array.from(doc.querySelectorAll<HTMLElement>('[id^="_com_"], .msocomtxt'))) {
+		const id = +(/^_com_(\d{1,6})$/.exec(box.id)?.[1] ?? /_msocom_(\d{1,6})/.exec(box.innerHTML)?.[1] ?? 0);
+		if (!id || out.has(id)) continue;
+		const who = /mso-comment-author:\s*(?:"|&quot;)?([^"&;>]+)/i.exec(box.innerHTML)?.[1] ?? /\[(\p{L}[^\[\]\d]{0,8})\d+\]/u.exec(box.textContent ?? "")?.[1] ?? "";
+		box.querySelectorAll(".MsoCommentReference, a.msocomoff").forEach((x) => x.remove());
+		const ps = Array.from(box.querySelectorAll("p")), text = (ps.length ? ps : [box]).map((p) => (p.textContent ?? "").replace(/\s+/g, " ").trim()).join("\n").trim();
+		if (!text) continue;
+		out.set(id, { id, done: false, said: [{ who: who.trim(), when: "", text }] });
+		box.remove();
+	}
+	return out;
+}
+/** Comments that came as "[AS1]" in the text and in lines at its end, where nothing better told of them. */
+function withMarks(paras: Para[], comments: Thread[]): Source {
+	const got = comments.length ? null : takeMarks(paras.map((p) => ({ runs: p.runs, own: !p.level })));
+	if (!got) return { paras, comments, left: [] };
+	got.changed.forEach((runs, i) => (paras[i].runs = runs ?? []));
+	return { paras: paras.filter((_, i) => got.changed.get(i) !== null), comments: got.threads, left: [] };
 }
 export function readPlain(text: string): Source {
-	return { paras: text.replace(/\r\n?/g, "\n").split("\n").map((l) => ({ level: 0, runs: l ? [{ text: l, f: 0 }] : [] })), left: [] };
+	return withMarks(text.replace(/\r\n?/g, "\n").split("\n").map((l) => ({ level: 0, runs: l ? [{ text: l, f: 0 }] : [] })), []);
 }
 
 // --- from paragraphs to a Loom ---
@@ -339,8 +469,15 @@ export function hasGaps(paras: Para[]): boolean {
 	return paras.some((p, i) => i > 0 && i < paras.length - 1 && !p.level && (isEmpty(p) || isOrnament(wordsIn(p))));
 }
 
+/** The letters of a heading: no formats, no room at its ends or twice between words. */
+function oneLine(runs: Run[]): Run[] {
+	let space = true;
+	const out = runs.map((r) => ({ f: r.f - (r.f % COMMENT), text: Array.from(r.text, (c) => (/\s/.test(c) ? (space ? "" : ((space = true), " ")) : ((space = false), c))).join("") }));
+	for (let i = out.length - 1; i >= 0; i--) if ((out[i].text = out[i].text.replace(/\s+$/, ""))) break;
+	return out.filter((r) => r.text);
+}
 export function lineOf(p: Para): string {
-	if (p.level) return "#".repeat(Math.min(6, p.level)) + " " + escapeText(wordsIn(p).replace(/\s+/g, " ").trim(), false);
+	if (p.level) return "#".repeat(Math.min(6, p.level)) + " " + toMarkdown(oneLine(p.runs), false);
 	// the page indents by itself, and a tab at the start of a line would be code to Obsidian
 	const runs = p.runs.map((r) => ({ ...r }));
 	while (runs.length && !runs[0].text.replace(/^\s+/, "")) runs.shift();
@@ -353,12 +490,12 @@ export function lineOf(p: Para): string {
 }
 
 /** The whole note for a story: its title, its headings, and marks where it is cut. */
-export function toLoom(paras: Para[], name: string, cut: Cut, keepEmpty: boolean): string {
+export function toLoom({ paras, comments }: Pick<Source, "paras" | "comments">, name: string, cut: Cut, keepEmpty: boolean): string {
 	const list = paras.slice();
 	const loose = spacedOut(list);
 	while (list.length && isEmpty(list[0])) list.shift();
 	while (list.length && isEmpty(list[list.length - 1])) list.pop();
-	const out: string[] = [];
+	const out: string[] = comments.flatMap(threadLines);
 	// only a title at the very top is the story's; a second one is a heading like others
 	if (list[0]?.level === 1) out.push(lineOf(list.shift()!));
 	else out.push("# " + escapeText(name.replace(/\s+/g, " ").trim() || "Untitled", false));
@@ -405,11 +542,12 @@ export interface Written { style: string; runs: Run[]; ornament?: boolean }
 export function paragraphsOf(text: string, name: string): Written[] {
 	const all = text.split(/\r\n?|\n/), story = readLines(all), out: Written[] = [];
 	const title = story.title >= 0 ? story.name : escapeText(name, false);
-	if (title) out.push({ style: "Title", runs: [{ text: plainText(title), f: 0 }] });
+	const bare = (s: string) => toRuns(s).map((r) => ({ text: r.text, f: r.f - (r.f % COMMENT) }));
+	if (title) out.push({ style: "Title", runs: bare(title) });
 	const parts = story.scenes.some((s) => s.level === 1);
 	for (const s of story.scenes) {
 		if (s.aside) continue;
-		if (s.head >= 0 && s.name) out.push({ style: "Heading" + Math.min(6, parts ? s.level : Math.max(1, s.level - 1)), runs: [{ text: plainText(s.name), f: 0 }] });
+		if (s.head >= 0 && s.name) out.push({ style: "Heading" + Math.min(6, parts ? s.level : Math.max(1, s.level - 1)), runs: bare(s.name) });
 		let first = true;
 		const start = s.head >= 0 ? s.head + 1 : s.from;
 		// every line but the marks: also the empty ones before the first note
@@ -425,15 +563,52 @@ export function paragraphsOf(text: string, name: string): Written[] {
 	return out;
 }
 
+/** The comments as Word keeps them: where each begins and ends, and the parts of the file that say what they say. */
+function writeSaid(paras: Written[], threads: Map<number, Thread>) {
+	const before = new Map<Run, string>(), after = new Map<Run, string>(), all = paras.flatMap((p) => p.runs.filter((r) => r.text));
+	const comments: string[] = [], more: string[] = [], seen = new Set<number>();
+	const names = new Set([...threads.values()].flatMap((t) => t.said.map((s) => s.who)).filter(Boolean));
+	// Word wants a name on every comment: the story's own, where there is one, or else the word it uses itself
+	const nobody = names.size === 1 ? [...names][0] : "Author";
+	const hex = (n: number) => (0x10000000 + n).toString(16).toUpperCase();
+	all.forEach((r, i) => {
+		const id = commentOf(r.f), t = threads.get(id);
+		if (!t || seen.has(id)) return;
+		seen.add(id);
+		// up to its last letter, past others that lie inside it, but not over a passage that has been moved in between
+		let last = i;
+		for (let j = i + 1; j < all.length && (commentOf(all[j].f) || !all[j].text.trim()); j++) if (commentOf(all[j].f) === id) last = j;
+		let starts = "", ends = "";
+		const first = comments.length;
+		t.said.forEach((s, k) => {
+			const n = comments.length, who = s.who || nobody, short = /^\p{Lu}{1,4}$/u.test(who) ? who : who.split(/\s+/).map((w) => w[0]).join("").slice(0, 4).toUpperCase();
+			starts += `<w:commentRangeStart w:id="${n}"/>`;
+			ends += `<w:commentRangeEnd w:id="${n}"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="${n}"/></w:r>`;
+			const lines = s.text.split("\n");
+			const ps = lines.map((l, x) => `<w:p${x === lines.length - 1 ? ` w14:paraId="${hex(n)}"` : ""}><w:pPr><w:pStyle w:val="CommentText"/></w:pPr>${x ? "" : '<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:annotationRef/></w:r>'}<w:r><w:t xml:space="preserve">${esc(l)}</w:t></w:r></w:p>`).join("");
+			comments.push(`<w:comment w:id="${n}" w:author="${esc(who)}"${s.when ? ` w:date="${s.when.replace(" ", "T") + (s.when.length > 10 ? "" : "T00:00")}:00Z"` : ""} w:initials="${esc(short)}">${ps}</w:comment>`);
+			more.push(`<w15:commentEx w15:paraId="${hex(n)}"${k ? ` w15:paraIdParent="${hex(first)}"` : ""} w15:done="${t.done ? 1 : 0}"/>`);
+		});
+		before.set(r, (before.get(r) ?? "") + starts);
+		after.set(all[last], (after.get(all[last]) ?? "") + ends);
+	});
+	const MC = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"';
+	const parts: [string, string][] = comments.length ? [
+		["word/comments.xml", `${XML}<w:comments ${DOC} ${MC} xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" mc:Ignorable="w14">${comments.join("")}</w:comments>`],
+		["word/commentsExtended.xml", `${XML}<w15:commentsEx ${MC} xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml" mc:Ignorable="w15">${more.join("")}</w15:commentsEx>`],
+	] : [];
+	return { before, after, parts, count: comments.length };
+}
+
 export async function writeDocx(text: string, name: string, look: Look): Promise<ArrayBuffer> {
 	const run = (r: Run) => {
 		const p = `${r.f & B ? "<w:b/><w:bCs/>" : ""}${r.f & I ? "<w:i/><w:iCs/>" : ""}${r.f & S ? "<w:strike/>" : ""}${r.f & H ? '<w:highlight w:val="yellow"/>' : ""}${r.f & U ? '<w:u w:val="single"/>' : ""}`;
 		const t = r.text.split("\t").map((x) => (x ? `<w:t xml:space="preserve">${esc(x)}</w:t>` : "")).join("<w:tab/>");
 		return `<w:r>${p ? `<w:rPr>${p}</w:rPr>` : ""}${t}</w:r>`;
 	};
-	const paras = paragraphsOf(text, name);
-	const body = paras.map((p) => `<w:p><w:pPr><w:pStyle w:val="${p.style}"/></w:pPr>${p.runs.map(run).join("")}</w:p>`).join("");
-	const title = paras[0]?.style === "Title" ? paras[0].runs[0].text : name;
+	const paras = paragraphsOf(text, name), said = writeSaid(paras, readThreads(text.split(/\r\n?|\n/)));
+	const body = paras.map((p) => `<w:p><w:pPr><w:pStyle w:val="${p.style}"/></w:pPr>${p.runs.map((r) => (said.before.get(r) ?? "") + run(r) + (said.after.get(r) ?? "")).join("")}</w:p>`).join("");
+	const title = paras[0]?.style === "Title" ? wordsIn({ level: 0, runs: paras[0].runs }) : name;
 	const half = Math.round(look.size * 2), font = esc(look.font);
 	const fonts = `<w:rFonts w:ascii="${font}" w:hAnsi="${font}" w:eastAsia="${font}" w:cs="${font}"/>`;
 	const line = Math.round(look.leading * 240);
@@ -441,13 +616,14 @@ export async function writeDocx(text: string, name: string, look: Look): Promise
 		`<w:style w:type="paragraph" w:styleId="${id}"${id === "Normal" ? ' w:default="1"' : ""}><w:name w:val="${label}"/>${based ? `<w:basedOn w:val="${based}"/>` : ""}${next ? `<w:next w:val="${next}"/>` : ""}${more}<w:qFormat/>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ""}${rPr ? `<w:rPr>${rPr}</w:rPr>` : ""}</w:style>`;
 	const heads = [1, 2, 3, 4, 5, 6].map((n) => style("Heading" + n, "heading " + n, "Normal", "FirstParagraph", `<w:keepNext/><w:keepLines/><w:spacing w:before="${n < 3 ? 480 : 320}" w:after="120" w:line="240" w:lineRule="auto"/><w:outlineLvl w:val="${n - 1}"/>`, `<w:sz w:val="${[40, 32, 28, 26, 24, 24][n - 1]}"/><w:szCs w:val="${[40, 32, 28, 26, 24, 24][n - 1]}"/>`, '<w:uiPriority w:val="9"/>')).join("");
 	const indent = Math.round(look.indent * look.size * 20);
-	const styles = `${XML}<w:styles ${DOC}><w:docDefaults><w:rPrDefault><w:rPr>${fonts}<w:sz w:val="${half}"/><w:szCs w:val="${half}"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="${line}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>${style("Normal", "Normal", "", "", "<w:widowControl/>")}${style("Title", "Title", "Normal", "FirstParagraph", '<w:keepNext/><w:spacing w:before="0" w:after="480" w:line="240" w:lineRule="auto"/>', '<w:sz w:val="64"/><w:szCs w:val="64"/>', '<w:uiPriority w:val="10"/>')}${heads}${style("BodyText", "Body Text", "Normal", "", `<w:ind w:firstLine="${indent}"/>`)}${style("FirstParagraph", "First Paragraph", "BodyText", "BodyText", '<w:ind w:firstLine="0"/>')}${style("SceneBreak", "Scene Break", "Normal", "FirstParagraph", '<w:spacing w:before="240" w:after="240"/><w:jc w:val="center"/>')}</w:styles>`;
+	const styles = `${XML}<w:styles ${DOC}><w:docDefaults><w:rPrDefault><w:rPr>${fonts}<w:sz w:val="${half}"/><w:szCs w:val="${half}"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="${line}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>${style("Normal", "Normal", "", "", "<w:widowControl/>")}${style("Title", "Title", "Normal", "FirstParagraph", '<w:keepNext/><w:spacing w:before="0" w:after="480" w:line="240" w:lineRule="auto"/>', '<w:sz w:val="64"/><w:szCs w:val="64"/>', '<w:uiPriority w:val="10"/>')}${heads}${style("BodyText", "Body Text", "Normal", "", `<w:ind w:firstLine="${indent}"/>`)}${style("FirstParagraph", "First Paragraph", "BodyText", "BodyText", '<w:ind w:firstLine="0"/>')}${style("SceneBreak", "Scene Break", "Normal", "FirstParagraph", '<w:spacing w:before="240" w:after="240"/><w:jc w:val="center"/>')}${said.count ? style("CommentText", "annotation text", "Normal", "", '<w:spacing w:line="240" w:lineRule="auto"/>', '<w:sz w:val="20"/><w:szCs w:val="20"/>', '<w:uiPriority w:val="99"/>') + '<w:style w:type="character" w:styleId="CommentReference"><w:name w:val="annotation reference"/><w:uiPriority w:val="99"/><w:rPr><w:sz w:val="16"/><w:szCs w:val="16"/></w:rPr></w:style>' : ""}</w:styles>`;
 	const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
 	return writeZip([
-		["[Content_Types].xml", `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`],
+		["[Content_Types].xml", `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>${said.count ? '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/><Override PartName="/word/commentsExtended.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml"/>' : ""}</Types>`],
 		["_rels/.rels", `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`],
 		["docProps/core.xml", `${XML}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(title)}</dc:title><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`],
-		["word/_rels/document.xml.rels", `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+		["word/_rels/document.xml.rels", `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${said.count ? '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/><Relationship Id="rId3" Type="http://schemas.microsoft.com/office/2011/relationships/commentsExtended" Target="commentsExtended.xml"/>' : ""}</Relationships>`],
+		...said.parts,
 		["word/styles.xml", styles],
 		["word/document.xml", `${XML}<w:document ${DOC}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`],
 	]);

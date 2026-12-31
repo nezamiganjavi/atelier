@@ -1,6 +1,6 @@
 // A Loom: a story in one note, written on a page and rearranged as cards. The page is loompage.ts, the way the story is
 // kept is loommodel.ts; this is what stands around them: the bar, the cards of Titles and Peek, the timeline, the options.
-import { At, LoomPage, nameOf } from "./loompage";
+import { At, CommentsShown, LoomPage, Spot, nameOf } from "./loompage";
 import { LOOM_COLORS, LineEdit, LoomNote, Move, addNote, addScene, countWords, cutAtHeadings, cutAtParagraphs, joinNote, joinScene, linesOf, moveNote, moveScene, removeNote, renameScene, setAside, setTitle } from "./loommodel";
 import { escapeText, plainText } from "./loominline";
 
@@ -16,9 +16,10 @@ export interface LoomLook {
 	/** The first line's indent, in letters' sizes. */
 	indent: number;
 	length: "line" | "words" | "off";
+	comments: CommentsShown;
 }
 // a Word page (Letter, 12 pt, one inch margins) is 39 letters' sizes wide
-export const LOOM_LOOK: LoomLook = { font: "EB Garamond", size: 22, width: 39, leading: 1.4, indent: 0.75, length: "line" };
+export const LOOM_LOOK: LoomLook = { font: "EB Garamond", size: 22, width: 39, leading: 1.4, indent: 0.75, length: "line", comments: "open" };
 
 export interface MenuItem { title: string; icon?: string; section?: string; warning?: boolean; run(): void }
 export interface LoomHost {
@@ -34,6 +35,9 @@ export interface LoomHost {
 	menu(e: MouseEvent, items: MenuItem[], text: boolean): void;
 	say(text: string, undo?: () => void): void;
 	exportWord(): void;
+	/** Whether to offer to make comments of the "[AS1]" in the text; and that it has been answered. */
+	readonly asks: boolean;
+	asked(): void;
 	spellcheck: boolean;
 	readonly chromeHidden: boolean;
 	setChromeHidden(on: boolean): void;
@@ -41,7 +45,8 @@ export interface LoomHost {
 	lift(): number;
 }
 
-const MODES: [LoomMode, string][] = [["titles", "Titles"], ["peek", "Peek"], ["full", "Full"]];
+const reduced = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+const MODES: [LoomMode, string][] = [["full", "Full"], ["peek", "Peek"], ["titles", "Titles"]];
 const many = (n: number, one: string) => `${n.toLocaleString("en")} ${one}${n === 1 ? "" : "s"}`;
 
 export class Loom {
@@ -49,6 +54,7 @@ export class Loom {
 	readonly page: LoomPage;
 	private mode: LoomMode = "full";
 	private bar: HTMLElement;
+	private pageEl: HTMLElement;
 	private cards: HTMLElement;
 	private line: HTMLElement;
 	private hero: HTMLElement;
@@ -62,13 +68,16 @@ export class Loom {
 	private stop = new AbortController();
 	private later = 0;
 	private drawn = "";
+	private drawnDoc: unknown = null;
+	private counted: { doc: unknown; words: number[][] } | null = null;
+	private lined: { doc: unknown; width: number } | null = null;
 	private seen: ResizeObserver;
 	private name: string;
 
 	constructor(parent: HTMLElement, private host: LoomHost) {
 		this.name = host.name;
 		this.root = parent.createDiv({ cls: "lm-root yd-scope" });
-		const pageEl = this.root.createDiv({ cls: "lm-page" });
+		const pageEl = (this.pageEl = this.root.createDiv({ cls: "lm-page" }));
 		this.cards = this.root.createDiv({ cls: "lm-cards" });
 		this.bar = this.root.createDiv({ cls: "lm-bar" });
 		this.line = this.root.createDiv({ cls: "lm-line-of-scenes" });
@@ -81,7 +90,8 @@ export class Loom {
 				edited: () => host.edited(),
 				moved: () => this.changed(),
 				icon: (el, n) => host.icon(el, n),
-				say: (t) => host.say(t),
+				say: (t, undo) => host.say(t, undo ? () => this.undo() : undefined),
+				comments: () => host.look.comments,
 				menu: (e, at, where) => this.noteMenu(e, at, where === "text"),
 			},
 			host.spellcheck,
@@ -95,13 +105,16 @@ export class Loom {
 		this.root.addEventListener("keydown", (e) => this.key(e), sig);
 		this.seen = new ResizeObserver(() => {
 			this.restyle();
+			this.thumb(true);
 			this.lift();
 		});
 		this.seen.observe(this.root);
+		this.seen.observe(this.segs.get("full")!); // its letters may come later
 		this.applyLook();
 	}
 	destroy(): void {
 		this.stop.abort();
+		this.arrive?.();
 		this.seen.disconnect();
 		window.clearTimeout(this.later);
 		this.pop?.close();
@@ -112,10 +125,37 @@ export class Loom {
 	open(text: string): void {
 		this.page.open(text, this.name);
 		this.drawn = "";
-		this.setMode(this.host.mode, false);
+		this.setMode(this.host.mode);
 		const { line } = this.host;
 		if (line > 0 && line < this.page.doc.lines) window.requestAnimationFrame(() => this.page.goTo(line, this.mode === "full"));
 		this.draw();
+		this.ask();
+		window.setTimeout(() => this.root.addClass("is-ready"), 400);
+	}
+	/** Where Word could only copy its comments as text, offer to make them comments. Nothing changes unasked. */
+	private ask(): void {
+		this.root.querySelector(".lm-ask-marks")?.remove();
+		const n = this.host.asks ? this.page.wordMarks : 0;
+		if (!n) return;
+		const el = this.root.createDiv({ cls: "lm-ask-marks" });
+		el.createSpan({ text: n === 1 ? "A Word comment is written into this text, like [AS1]." : `${n} Word comments are written into this text, like [AS1].` });
+		const answer = (cls: string, text: string, run: () => void) => el.createEl("button", { cls, text }).addEventListener("click", () => {
+			el.remove();
+			this.host.asked();
+			run();
+		});
+		answer("is-main", n === 1 ? "Make it a comment" : "Make them comments", () => this.takeMarks());
+		answer("", "Leave them", () => undefined);
+	}
+	private takeMarks(): void {
+		this.page.finish();
+		const n = this.page.takeWordMarks();
+		this.changed();
+		if (n) this.host.say(`${many(n, "comment")} now beside the text.`, () => this.undo());
+	}
+	/** Keep what is being written beside the page. */
+	finish(): void {
+		this.page.finish();
 	}
 	merge(text: string): void {
 		this.page.merge(text);
@@ -151,7 +191,7 @@ export class Loom {
 		this.title = left.createEl("b");
 		this.count = left.createEl("small");
 		const right = this.bar.createDiv({ cls: "lm-tools" });
-		const seg = right.createDiv({ cls: "lm-seg" });
+		const seg = right.createDiv({ cls: "lm-seg is-modes" });
 		for (const [id, text] of MODES) {
 			const b = seg.createEl("button", { text });
 			b.addEventListener("mousedown", (e) => e.preventDefault());
@@ -214,24 +254,134 @@ export class Loom {
 
 	// --- what is drawn when ---
 
-	setMode(mode: LoomMode, go = true): void {
-		const was = this.mode, at = this.page.at;
+	/** Show the story another way: the note looked at stays where it is on the screen, or `to` comes there. */
+	setMode(mode: LoomMode, to: At | null = null): void {
+		const was = this.mode;
+		this.page.finish();
+		this.arrive?.();
+		if (was === mode && this.root.dataset.mode === mode) return void (to && mode === "full" && this.page.show(to, 200));
+		const from = this.root.dataset.mode ? this.spots() : new Map<string, Spot>(), r = this.root.getBoundingClientRect();
+		const sheets = this.root.dataset.mode ? this.sheets() : from;
+		const at = to ?? this.looked(from, r), spot = at && from.get(at.join("."));
+		const y = Math.max(104, Math.min(r.height - 300, spot ? spot.y - r.top : r.height * 0.3));
+		const old = was === "full" ? this.pageEl : this.cards;
+		// (the cards shown now stay until the change is over; beside the page there are only empty ones)
+		if (was === "full") this.cards.remove();
+		this.cards = createDiv({ cls: "lm-cards" });
+		this.root.insertBefore(this.cards, this.bar);
+		old.addClass("is-leaving");
 		this.mode = mode;
 		this.root.dataset.mode = mode;
 		this.segs.forEach((b, id) => b.toggleClass("is-on", id === mode));
+		this.thumb();
 		this.drawn = "";
 		this.draw();
 		this.scrolled();
+		const now = mode === "full" ? this.pageEl : this.cards;
 		if (mode === "full") {
-			if (was !== "full" && go) this.page.goTo(this.page.doc.lineAt(this.page.view.state.selection.main.head).number - 1);
-			this.page.view.requestMeasure();
+			if (at) this.page.show(at, y);
+			else this.page.view.requestMeasure();
 		} else {
 			this.root.tabIndex = -1;
 			this.root.focus({ preventScroll: true });
-			if (go && was !== mode && at) this.cardAt(at)?.scrollIntoView({ block: "center" });
+			const card = at && this.cardAt(at);
+			if (card) this.cards.scrollTop += card.getBoundingClientRect().top - r.top - y;
 		}
+		if (from.size) this.travel(from, sheets, old, now);
+		else this.leave(old);
 		this.remember();
 	}
+	/** Stands while one view turns into another: puts everything where it ends at once. */
+	private arrive: (() => void) | null = null;
+	private leave(old: HTMLElement): void {
+		old.removeClass("is-leaving");
+		if (old !== this.pageEl && old !== this.cards) old.remove();
+	}
+	/** Where the sheets of the scenes are, in the two views that have them. */
+	private sheets(): Map<string, Spot> {
+		const out = new Map<string, Spot>(), r = this.root.getBoundingClientRect();
+		if (this.mode === "titles") return out;
+		for (const el of Array.from(this.mode === "full" ? this.pageEl.querySelectorAll<HTMLElement>(".lm-sheet") : this.cards.querySelectorAll<HTMLElement>(".lm-peek"))) {
+			const b = el.getBoundingClientRect();
+			if (b.bottom > r.top && b.top < r.bottom) out.set(el.dataset.k?.slice(1) ?? el.dataset.scene!, { x: b.left, y: b.top, w: b.width, h: b.height });
+		}
+		return out;
+	}
+	/** Where the notes in sight are, whichever way they are shown. */
+	private spots(): Map<string, Spot> {
+		if (this.mode === "full") return this.page.places();
+		const out = new Map<string, Spot>(), r = this.root.getBoundingClientRect();
+		for (const el of Array.from(this.cards.querySelectorAll<HTMLElement>("[data-at]"))) {
+			const b = el.getBoundingClientRect();
+			if (b.bottom < r.top || !b.width) continue;
+			if (b.top > r.bottom) break;
+			out.set(el.dataset.at!, { x: b.left, y: b.top, w: b.width, h: b.height });
+		}
+		return out;
+	}
+	/** The note with the cursor, if it is in sight, or else the one in the middle. */
+	private looked(spots: Map<string, Spot>, r: DOMRect): At | null {
+		const { at } = this.page, mid = r.top + r.height * 0.45;
+		const own = at && spots.get(at.join("."));
+		if (!spots.size || (own && own.y + own.h > r.top + 90 && own.y < r.bottom - 130)) return at;
+		let best: At | null = null, far = Infinity;
+		spots.forEach((s, key) => {
+			const d = Math.max(0, s.y - mid, mid - s.y - s.h);
+			if (d < far) (far = d), (best = key.split(".").map(Number) as At);
+		});
+		return best;
+	}
+	/** The paper of each note in sight goes from where it was to where it is now, while one text gives way to the other. */
+	private travel(notes: Map<string, Spot>, sheets: Map<string, Spot>, old: HTMLElement, now: HTMLElement): void {
+		if (reduced?.matches) return this.leave(old);
+		now.addClass("is-coming");
+		const layer = createDiv({ cls: "lm-moving" }), running: Animation[] = [];
+		this.root.prepend(layer);
+		let frame = 0, over = false;
+		const arrive = (this.arrive = () => {
+			if (over) return;
+			over = true;
+			this.arrive = null;
+			cancelAnimationFrame(frame);
+			running.forEach((a) => a.cancel());
+			layer.remove();
+			now.removeClass("is-coming");
+			this.leave(old);
+		});
+		const go = () => {
+			// a page and its shorter self are the same sheets; cards are cut out of them, or put together again
+			const whole = this.mode !== "titles" && sheets.size > 0, from = whole ? sheets : notes, to = whole ? this.sheets() : this.spots(), r = this.root.getBoundingClientRect(), ease = "cubic-bezier(.22,.8,.24,1)";
+			// (of a note longer than the window, only what is in sight moves)
+			const clip = (s: Spot) => {
+				const y = Math.max(r.top - 60, s.y), foot = Math.min(r.bottom + 60, s.y + s.h);
+				return { x: s.x - r.left, y: y - r.top, w: s.w, h: Math.max(1, foot - y) };
+			};
+			let n = 0;
+			to.forEach((spot, key) => {
+				const start = from.get(key);
+				if (!start || n++ > 40) return;
+				const a = clip(start), b = clip(spot), el = layer.createDiv(), color = whole ? "" : this.cardAt(key.split(".").map(Number) as At)?.dataset.color;
+				if (color) el.dataset.color = color;
+				el.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
+				running.push(el.animate([{ transform: `translate(${a.x - b.x}px,${a.y - b.y}px) scale(${a.w / b.w},${a.h / b.h})` }, { transform: "none" }], { duration: 280, easing: ease, fill: "both" }));
+			});
+			running.push(old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 130, easing: "ease-out", fill: "both" }));
+			const last = now.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 190, delay: 80, easing: "ease-out", fill: "both" });
+			running.push(last);
+			now.removeClass("is-coming");
+			last.finished.then(arrive, () => undefined);
+		};
+		// the page needs a moment to know where its lines are
+		frame = requestAnimationFrame(() => (frame = requestAnimationFrame(go)));
+	}
+	/** The light part of the switch slides to the word chosen. */
+	private thumb(measure = false): void {
+		if (measure) this.segs.forEach((b, id) => this.at.set(id, [b.offsetLeft, b.offsetWidth]));
+		const [x, w] = this.at.get(this.mode) ?? [0, 0], seg = this.segs.get(this.mode)?.parentElement;
+		seg?.style.setProperty("--x", x + "px");
+		seg?.style.setProperty("--w", w + "px");
+	}
+	private at = new Map<LoomMode, [number, number]>();
 	private remember(): void {
 		this.host.remember(this.mode, this.page.doc.lineAt(this.page.view.state.selection.main.head).number - 1);
 	}
@@ -252,15 +402,20 @@ export class Loom {
 	}
 	private draw(): void {
 		const { story, doc } = this.page;
-		const words = story.scenes.map((s) => s.notes.map((n) => countWords(this.textOf(n))));
+		if (this.counted?.doc !== doc) this.counted = { doc, words: story.scenes.map((s) => s.notes.map((n) => countWords(this.textOf(n)))) };
+		const { words } = this.counted;
 		const total = story.scenes.reduce((t, s, i) => (s.aside ? t : t + words[i].reduce((a, b) => a + b, 0)), 0);
 		this.title.setText(plainText(story.title >= 0 ? story.name : this.name) || "Untitled");
 		this.count.setText(many(total, "word"));
-		this.drawLine(words);
-		if (this.mode === "full") return;
-		const sig = this.mode + doc.toString();
-		if (sig === this.drawn) return;
-		this.drawn = sig;
+		// (only what has changed is drawn anew: a long story has thousands of notes)
+		const width = this.root.clientWidth;
+		if (this.lined?.doc !== doc || this.lined.width !== width) {
+			this.lined = { doc, width };
+			this.drawLine(words);
+		} else this.mark();
+		if (this.mode === "full" || (this.drawn === this.mode && this.drawnDoc === doc)) return;
+		this.drawn = this.mode;
+		this.drawnDoc = doc;
 		const top = this.cards.scrollTop;
 		this.cards.empty();
 		if (this.mode === "titles") this.drawTitles(words);
@@ -333,8 +488,7 @@ export class Loom {
 	private open1(at: At): void {
 		const n = this.page.story.scenes[at[0]]?.notes[at[1]];
 		if (!n) return;
-		this.setMode("full", false);
-		this.page.goTo(n.from === n.to ? Math.max(0, n.mark) : n.from);
+		this.setMode("full", at);
 	}
 
 	private drawTitles(words: number[][]): void {
@@ -352,6 +506,7 @@ export class Loom {
 				card.createEl("b", { text: name.text });
 				if (length === "line") card.createEl("u").style.width = `min(calc(100% - 32px), max(5px, ${Math.min(words[si][ni] * 1.2, (150 * words[si][ni]) / longest).toFixed(1)}px))`;
 				else if (length === "words") card.createEl("small", { text: String(words[si][ni]) });
+				this.badge(card, n);
 				this.wire(card, [si, ni]);
 			});
 			const add = grid.createEl("button", { cls: "lm-add", attr: { "aria-label": s.aside ? "Add a note set aside" : "Add a note to this scene" } });
@@ -359,12 +514,19 @@ export class Loom {
 			add.addEventListener("click", () => {
 				const st = this.page.story;
 				if (this.do(addNote(st, linesOf(this.page.doc), [si, st.scenes[si].notes.length]))) {
-					this.setMode("full", false);
-					this.page.goTo(this.page.doc.lineAt(this.page.view.state.selection.main.head).number - 1);
+					this.setMode("full", this.page.at);
 				}
 			});
 		});
 		this.newScene();
+	}
+	/** How many comments are open in a note. */
+	private badge(card: HTMLElement, n: LoomNote): void {
+		const open = this.host.look.comments === "off" ? 0 : this.page.openIn(n.from, n.to);
+		if (!open) return;
+		const b = card.createSpan({ cls: "lm-badge", attr: { "aria-label": many(open, "comment") } });
+		this.host.icon(b, "message-square");
+		if (open > 1) b.createSpan({ text: String(open) });
 	}
 	private newScene(): void {
 		const at = this.page.story.scenes.findIndex((s) => s.aside), b = createEl("button", { cls: "lm-new" });
@@ -449,6 +611,7 @@ export class Loom {
 				}
 				const text = this.textOf(n).split("\n").filter((l) => l.trim());
 				el.createDiv({ cls: "lm-peek-text" + (text.length ? "" : " is-none"), text: text.length ? text.slice(0, 4).join("\n").slice(0, 700) : "Nothing written yet" });
+				this.badge(el, n);
 				this.wire(el, [si, ni]);
 			});
 			void doc;
@@ -605,9 +768,10 @@ export class Loom {
 		if (n && at && scene) {
 			const add = (title: string, icon: string, run: () => void, warning = false) => items.push({ title, icon, run, warning, section: "loom" });
 			if (text) {
+				if (page.canComment) add("Comment", "message-square-plus", () => page.comment());
 				add("Start a new scene here", "heading", () => page.sceneHere());
 			}
-			add(n.title ? "Change title" : "Add title", "pencil", () => (this.mode === "titles" ? this.editCard(at) : this.mode === "full" ? page.editTitle(at) : (this.setMode("full", false), page.goTo(n.from), page.editTitle(at))));
+			add(n.title ? "Change title" : "Add title", "pencil", () => (this.mode === "titles" ? this.editCard(at) : this.mode === "full" ? page.editTitle(at) : (this.setMode("full", at), page.editTitle(at))));
 			add("Colour", "palette", () => this.colours(e, at));
 			if (at[1] > 0) add("Join to the note above", "fold-vertical", () => this.do(joinNote(page.story, linesOf(page.doc), at)));
 			if (!scene.aside) add("Set aside", "archive", () => this.do(setAside(page.story, linesOf(page.doc), at), "Set aside, at the end of the story."));
@@ -665,6 +829,8 @@ export class Loom {
 		st.setProperty("--lm-lh", Math.round(size * leading) + "px");
 		st.setProperty("--lm-em", String(width));
 		st.setProperty("--lm-indent", indent + "em");
+		this.root.dataset.comments = this.host.look.comments;
+		this.page?.redraw();
 		this.page?.view.requestMeasure();
 	}
 	private options(from: HTMLElement): void {
@@ -675,7 +841,7 @@ export class Loom {
 			Object.assign(look, part);
 			this.host.saveLook();
 			this.applyLook();
-			if (part.length) {
+			if (part.length || part.comments) {
 				this.drawn = "";
 				this.draw();
 			}
@@ -703,18 +869,29 @@ export class Loom {
 				slide("Line spacing", 1.1, 2.2, 0.05, look.leading, (n) => String(+n.toFixed(2)), (leading) => set({ leading }));
 				slide("Indent", 0, 3, 0.25, look.indent, (n) => (n === 0 ? "None" : n === 0.75 ? "Half" : n === 1.5 ? "Full" : String(n)), (indent) => set({ indent }));
 			}
-			if (this.mode === "titles") {
+			const pick = <T extends string>(label: string, list: readonly (readonly [T, string])[], now: T, put: (v: T) => void) => {
 				const row = el.createDiv({ cls: "lm-opt" });
-				row.createEl("label", { text: "Length on cards" });
+				row.createEl("label", { text: label });
 				const seg = row.createDiv({ cls: "lm-seg is-small" });
-				for (const [id, text] of [["line", "Line"], ["words", "Words"], ["off", "Off"]] as const) {
-					const b = seg.createEl("button", { text, cls: look.length === id ? "is-on" : "" });
+				for (const [id, text] of list) {
+					const b = seg.createEl("button", { text, cls: now === id ? "is-on" : "" });
 					b.addEventListener("click", () => {
 						seg.querySelectorAll(".is-on").forEach((x) => x.removeClass("is-on"));
 						b.addClass("is-on");
-						set({ length: id });
+						put(id);
 					});
 				}
+			};
+			if (this.mode === "titles") pick("Length on cards", [["line", "Line"], ["words", "Words"], ["off", "Off"]] as const, look.length, (length) => set({ length }));
+			pick("Comments", [["open", "Open"], ["all", "All"], ["off", "Off"]] as const, look.comments, (comments) => set({ comments }));
+			const marks = this.page.wordMarks;
+			if (marks) {
+				const b = el.createDiv({ cls: "lm-cuts" }).createEl("button", { text: marks === 1 ? "Make the [AS1] in the text a comment" : `Make the ${marks} marks like [AS1] comments` });
+				b.addEventListener("click", () => {
+					this.pop?.close();
+					this.root.querySelector(".lm-ask-marks")?.remove();
+					this.takeMarks();
+				});
 			}
 			el.createEl("hr");
 			el.createEl("h4", { text: "Cut the whole story into notes" });

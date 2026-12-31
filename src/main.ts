@@ -305,6 +305,17 @@ export default class YarnPlugin extends Plugin {
 			callback: () => void this.newLoom(),
 		});
 		this.addCommand({
+			id: "comment-loom",
+			name: "Comment on the selected words of a Loom",
+			icon: "message-square-plus",
+			checkCallback: (checking) => {
+				const page = this.app.workspace.getActiveViewOfType(LoomView)?.loom?.page;
+				if (!page?.canComment || page.view.dom.closest<HTMLElement>(".lm-root")?.dataset.mode !== "full") return false;
+				if (!checking) page.comment();
+				return true;
+			},
+		});
+		this.addCommand({
 			id: "export-loom",
 			name: "Export this Loom to Word",
 			icon: "share",

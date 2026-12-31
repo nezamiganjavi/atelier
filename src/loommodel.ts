@@ -3,6 +3,7 @@
 // The note's text IS the story: nothing is kept anywhere else. A paragraph is a line, a heading starts a scene, and a
 // note begins at a small mark on a line of its own, which Obsidian doesn't show when reading:
 //
+//     %% comment 1: What is said about the words between %%c1%% and %%/c1%% (see loomcomments.ts) %%
 //     # The story's title
 //     ## A scene
 //     %% note: Its title {sand} %%
@@ -17,6 +18,7 @@
 // Everything that isn't one of these is somebody's text and is never touched. Every change below is a list of edits of
 // whole lines, so what it leaves alone stays exactly as it was, letter for letter.
 import type { ChangeSpec, Text } from "@codemirror/state";
+import { readComment, numbersIn } from "./loomcomments";
 
 export interface LoomNote {
 	/** The line of its mark, or -1: the first note of a scene needs none. Lines count from 0 here. */
@@ -40,7 +42,7 @@ export interface LoomScene {
 	to: number;
 }
 export interface Story {
-	/** Lines of the note's properties, before the story. */
+	/** Lines before the story: the note's properties, and its comments. */
 	front: number;
 	/** The line of the story's title ("# Title" before anything else), or -1. */
 	title: number;
@@ -97,6 +99,7 @@ export function readLines(all: string[]): Story {
 	if (/^---[ \t]*$/.test(all[0] ?? "")) {
 		for (let i = 1; i < all.length; i++) if (/^---[ \t]*$/.test(all[i])) { front = i + 1; break; }
 	}
+	while (front < all.length && readComment(all[front])) front++;
 	const story: Story = { front, title: -1, name: "", scenes: [], lines: all.length };
 	let i = front;
 	while (i < all.length && blank(all[i])) i++;
@@ -289,7 +292,9 @@ export function setTitle(story: Story, at: [number, number], title: string, colo
 }
 
 export function renameScene(story: Story, all: Lines, at: number, name: string): LineEdit[] {
-	const s = story.scenes[at], t = cleanTitle(name);
+	const s = story.scenes[at], c = s ? numbersIn(s.name)[0] : 0;
+	// a comment on the name is about the new one now
+	const bare = cleanTitle(name), t = c && bare ? `%%c${c}%%${bare}%%/c${c}%%` : bare;
 	if (!s || t === s.name) return [];
 	if (s.head < 0) return [{ at: s.from, del: 0, ins: ["## " + t] }];
 	const line = all.at(s.head), mark = s.aside ? ASIDE.exec(line)?.[0] ?? "" : "";

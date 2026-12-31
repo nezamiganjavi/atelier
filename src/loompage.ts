@@ -4,11 +4,13 @@
 import { Annotation, ChangeSpec, EditorSelection, EditorState, Extension, Prec, RangeSetBuilder, StateEffect, StateField, Text, Transaction, TransactionSpec, findClusterBreak } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, PluginValue, ViewPlugin, ViewUpdate, WidgetType, keymap } from "@codemirror/view";
 import { standardKeymap, history, historyKeymap, isolateHistory, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
-import { B, I, Inline, Run, U, escapeStart, plainText, readInline, shownAt, sourceAt, toMarkdown, toRuns } from "./loominline";
+import { B, COMMENT, I, Inline, Run, U, commentOf, escapeStart, plainText, readInline, shownAt, sourceAt, toMarkdown, toRuns } from "./loominline";
 import { ASIDE, LineEdit, Move, Story, addNote, headingOf, isOrnament, joinNote, linesOf, markOf, moveNote, noteAt, readStory, setTitle, splitAt, toChanges } from "./loommodel";
-import { lineOf, readHtml, readPlain } from "./docx";
+import { Thread, numbersIn, paint, readComment, readThreads, renumber, stamp, takeMarks, threadLines } from "./loomcomments";
+import { Para, Source, lineOf, readHtml, readPlain } from "./docx";
 
 export type At = [number, number];
+export interface Spot { x: number; y: number; w: number; h: number }
 export interface PageHost {
 	/** The writer changed the text. */
 	edited(): void;
@@ -16,8 +18,11 @@ export interface PageHost {
 	moved(): void;
 	menu(e: MouseEvent, at: At | null, where: "text" | "title"): void;
 	icon(el: HTMLElement, name: string): void;
-	say(text: string): void;
+	say(text: string, undo?: boolean): void;
+	/** Which comments stand beside the page. */
+	comments(): CommentsShown;
 }
+export type CommentsShown = "open" | "all" | "off";
 
 /** Came from the file, not from the writer: a sync, or another window. */
 const outside = Annotation.define<boolean>();
@@ -26,6 +31,8 @@ const whole = Annotation.define<boolean>();
 const setPending = StateEffect.define<number | null>();
 const setName = StateEffect.define<string>();
 const setQuery = StateEffect.define<string>();
+/** What is said in the comments that come in with a change. */
+const bringSaid = StateEffect.define<string[]>();
 
 // --- a line and what is shown of it ---
 
@@ -40,9 +47,10 @@ function partOf(text: string): Part {
 const inlineOf = (p: Part): Inline => readInline(p.body);
 
 function frontLines(doc: Text): number {
-	if (!/^---[ \t]*$/.test(doc.line(1).text)) return 0;
-	for (let i = 2; i <= doc.lines; i++) if (/^---[ \t]*$/.test(doc.line(i).text)) return i;
-	return 0;
+	let n = 0;
+	if (/^---[ \t]*$/.test(doc.line(1).text)) for (let i = 2; i <= doc.lines; i++) if (/^---[ \t]*$/.test(doc.line(i).text)) { n = i; break; }
+	while (n < doc.lines && readComment(doc.line(n + 1).text)) n++;
+	return n;
 }
 const isMark = (doc: Text, n: number) => !!markOf(doc.line(n).text);
 
@@ -83,8 +91,16 @@ function skipRight(doc: Text, pos: number): number {
 }
 function flagsAt(doc: Text, pos: number): number {
 	const line = doc.lineAt(pos), p = partOf(line.text), { flags, hidden } = inlineOf(p);
-	for (let i = pos - line.from - p.at - 1; i >= 0; i--) if (!hidden[i]) return flags[i];
+	for (let i = pos - line.from - p.at - 1; i >= 0; i--) if (!hidden[i]) return flags[i] % COMMENT;
 	return 0;
+}
+/** The comments of the letters on both sides of a place, 0 for none. */
+function commentsAt(doc: Text, pos: number): [number, number] {
+	const line = doc.lineAt(pos), p = partOf(line.text), { flags, hidden } = inlineOf(p), at = pos - line.from - p.at;
+	let a = at - 1, b = Math.max(0, at);
+	while (a >= 0 && hidden[a]) a--;
+	while (b < p.body.length && hidden[b]) b++;
+	return [a >= 0 ? commentOf(flags[a] ?? 0) : 0, b < p.body.length ? commentOf(flags[b]) : 0];
 }
 
 const join = (...parts: Run[][]): Run[] => {
@@ -97,6 +113,8 @@ const join = (...parts: Run[][]): Run[] => {
 	}
 	return out;
 };
+/** Whether every sign of a comment has its other half, and letters between them. */
+const paired = (s: string) => !s.includes("%%") || !/%%\/?c\d+%%/.test(s.replace(/%%c(\d+)%%(?!%%\/c).+?%%\/c\1%%/g, ""));
 const sameRuns = (a: Run[], b: Run[]) => a.length === b.length && a.every((r, i) => r.f === b[i].f && r.text === b[i].text);
 const lengthOf = (r: Run[]) => r.reduce((n, x) => n + x.text.length, 0);
 
@@ -105,11 +123,18 @@ const lengthOf = (r: Run[]) => r.reduce((n, x) => n + x.text.length, 0);
  * anew only where cutting them would leave a sign without its other half, or make a paragraph into a heading.
  */
 function replace(doc: Text, from: number, to: number, insert: string, how: { typed?: number | null; markdown?: boolean }): { changes: ChangeSpec; cursor: number } {
+	// what is written in the middle of words with a comment belongs to them, and what is written after them doesn't
+	const [before, after] = commentsAt(doc, from), inner = to > from ? commentsAt(doc, to)[0] : 0;
+	const said = to > from ? (after === inner ? after : 0) : before === after ? before : 0;
+	if (from === to && before && !said) {
+		const past = /^%%\/c\d+%%/.exec(doc.sliceString(from, Math.min(doc.lineAt(from).to, from + 16)));
+		if (past) from = to = from + past[0].length;
+	}
 	const a = doc.lineAt(from), b = doc.lineAt(to), pa = partOf(a.text), pb = partOf(b.text);
 	const ia = Math.max(0, from - a.from - pa.at), ib = Math.max(0, Math.min(pb.body.length, to - b.from - pb.at));
 	const head = toRuns(pa.body, 0, Math.min(ia, pa.body.length)), tail = toRuns(pb.body, ib);
 	const signs = !how.markdown && !how.typed && /[*_~=\\<]/.test(insert);
-	const f = how.typed ?? (to > from ? flagsAt(doc, settle(doc, skipRight(doc, from) + 1, true)) : flagsAt(doc, from));
+	const f = said * COMMENT + (how.typed ?? (to > from ? flagsAt(doc, settle(doc, skipRight(doc, from) + 1, true)) : flagsAt(doc, from)));
 	const runs = (l: string): Run[] => (how.markdown ? toRuns(l) : l ? [{ text: l, f }] : []);
 	const lines = insert.split("\n");
 	const pre = a.text.slice(0, pa.at), post = a.text.slice(pa.at + pa.body.length);
@@ -118,7 +143,8 @@ function replace(doc: Text, from: number, to: number, insert: string, how: { typ
 	const rawFrom = Math.max(from, a.from + pa.at), rawTo = b.from + pb.at + ib;
 
 	const write = (r: Run[], raw: string, starts: boolean, was: boolean): string => {
-		let s = signs || sameRuns(toRuns(raw), r) ? raw : toMarkdown(r, false);
+		// (a comment whose words are all gone leaves nothing behind)
+		let s = signs || (sameRuns(toRuns(raw), r) && paired(raw)) ? raw : toMarkdown(r, false);
 		// a "#" that has come to stand first in a paragraph is still only a letter in it
 		if (starts && !was && !insert.includes("#") && !insert.includes("%") && (headingOf(s) || markOf(s))) s = escapeStart(s.replace(/^%%/, "\\%%"));
 		return s;
@@ -165,6 +191,7 @@ const keeper = EditorState.transactionFilter.of((tr) => {
 				to = Math.max(from, b.to);
 				if (to === from && !insert) return [];
 			}
+			const said = tr.effects.flatMap((e) => (e.is(bringSaid) ? e.value : [])).map((l) => l + "\n").join("");
 			const got = replace(doc, from, to, insert, { typed: tr.isUserEvent("input.type") ? tr.startState.field(pending) : null, markdown: tr.isUserEvent("input.paste") });
 			const effects = [...tr.effects];
 			if (tr.isUserEvent("input.type") && insert && !insert.trim()) {
@@ -175,9 +202,9 @@ const keeper = EditorState.transactionFilter.of((tr) => {
 			if (tr.isUserEvent("input.type") && /^[*_~=>]$/.test(insert)) {
 				// a sign that closes a format has been typed: what follows is outside it
 				const after = tr.startState.changes(got.changes).apply(doc), line = after.lineAt(got.cursor), p = partOf(line.text), at = got.cursor - line.from - p.at;
-				if (at > 0 && inlineOf(p).hidden[at - 1]) effects.push(setPending.of(toRuns(p.body.slice(0, at) + " x").pop()!.f));
+				if (at > 0 && inlineOf(p).hidden[at - 1]) effects.push(setPending.of(toRuns(p.body.slice(0, at) + " x").pop()!.f % COMMENT));
 			}
-			return [{ changes: got.changes, selection: { anchor: got.cursor }, effects, userEvent: event, scrollIntoView: tr.scrollIntoView, annotations: whole.of(true) }];
+			return [{ changes: said ? [{ from: start, insert: said }, got.changes] : got.changes, selection: { anchor: got.cursor + said.length }, effects, userEvent: event, scrollIntoView: tr.scrollIntoView, annotations: whole.of(true) }];
 		}
 	}
 	if (composing || (!tr.selection && !tr.docChanged)) return tr;
@@ -200,6 +227,43 @@ export const storyField = StateField.define<Story>({
 	create: (s) => readStory(s.doc),
 	update: (v, tr) => (tr.docChanged ? readStory(tr.newDoc) : v),
 });
+/** What the comments say, by their numbers. */
+export const saidField = StateField.define<Map<number, Thread>>({
+	create: (s) => saidIn(s.doc),
+	update: (v, tr) => (tr.docChanged && (v.size || saidLines(tr.newDoc).length) ? saidIn(tr.newDoc) : v),
+});
+function saidLines(doc: Text): string[] {
+	const out: string[] = [];
+	for (let n = frontLines(doc); n > 0 && readComment(doc.line(n).text); n--) out.unshift(doc.line(n).text);
+	return out;
+}
+const saidIn = (doc: Text) => readThreads(saidLines(doc));
+const setLit = StateEffect.define<number>();
+/** The comment pointed at in the margin. */
+const litField = StateField.define<number>({
+	create: () => 0,
+	update: (v, tr) => tr.effects.reduce((n, e) => (e.is(setLit) ? e.value : n), v),
+});
+/** The words a comment is being written on, before there is one. */
+const setDraft = StateEffect.define<{ from: number; to: number } | null>();
+const draftField = StateField.define<{ from: number; to: number } | null>({
+	create: () => null,
+	update(v, tr) {
+		for (const e of tr.effects) if (e.is(setDraft)) return e.value;
+		if (!v || !tr.docChanged) return v;
+		const from = tr.changes.mapPos(v.from, 1), to = tr.changes.mapPos(v.to, -1);
+		return from < to ? { from, to } : null;
+	},
+	provide: (f) => EditorView.decorations.from(f, (v) => (v ? Decoration.set(Decoration.mark({ class: "lm-c is-lit" }).range(v.from, v.to)) : Decoration.none)),
+});
+/** The comment the cursor is in, or the one pointed at. */
+function litIn(state: EditorState): number {
+	const lit = state.field(litField), sel = state.selection.main;
+	if (lit || !sel.empty) return lit;
+	const [a, b] = commentsAt(state.doc, sel.head);
+	return a || b;
+}
+
 const nameField = StateField.define<string>({
 	create: () => "",
 	update: (v, tr) => tr.effects.reduce((n, e) => (e.is(setName) ? e.value : n), v),
@@ -287,18 +351,24 @@ const dressField = StateField.define<DecorationSet>({
 const hide = Decoration.replace({});
 const marks: Record<number, Decoration> = {};
 const markDeco = (f: number) => (marks[f] ??= Decoration.mark({ class: ["lm-b", "lm-i", "lm-s", "lm-u", "lm-hl"].filter((_, i) => f & (1 << i)).join(" ") }));
+const saidDeco = [false, true].map((done) => [false, true].map((lit) => Decoration.mark({ class: `lm-c${done ? " is-done" : ""}${lit ? " is-lit" : ""}` })));
 /** Letters as they are formatted, without the signs that say so. */
 const letters = ViewPlugin.fromClass(
 	class implements PluginValue {
 		decorations: DecorationSet;
+		private lit: number;
 		constructor(view: EditorView) {
+			this.lit = litIn(view.state);
 			this.decorations = this.build(view);
 		}
 		update(u: ViewUpdate): void {
-			if (u.docChanged || u.viewportChanged) this.decorations = this.build(u.view);
+			const lit = litIn(u.state);
+			if (!u.docChanged && !u.viewportChanged && lit === this.lit) return;
+			this.lit = lit;
+			this.decorations = this.build(u.view);
 		}
 		build(view: EditorView): DecorationSet {
-			const b = new RangeSetBuilder<Decoration>(), { doc } = view.state;
+			const b = new RangeSetBuilder<Decoration>(), { doc } = view.state, said = view.state.field(saidField);
 			for (const { from, to } of view.visibleRanges) {
 				for (let pos = from; pos <= to; ) {
 					const line = doc.lineAt(pos);
@@ -312,7 +382,11 @@ const letters = ViewPlugin.fromClass(
 							let j = i + 1;
 							while (j < p.body.length && hidden[j] === hidden[i] && (hidden[i] || flags[j] === flags[i])) j++;
 							if (hidden[i]) b.add(at + i, at + j, hide);
-							else if (flags[i]) b.add(at + i, at + j, markDeco(flags[i]));
+							else if (flags[i]) {
+								const t = said.get(commentOf(flags[i]));
+								if (t) b.add(at + i, at + j, saidDeco[+t.done][+(t.id === this.lit)]);
+								if (flags[i] % COMMENT) b.add(at + i, at + j, markDeco(flags[i] % COMMENT));
+							}
 							i = j;
 						}
 					}
@@ -554,6 +628,7 @@ const keys = Prec.high(
 		{ key: "Mod-b", run: (v) => toggle(v, B) },
 		{ key: "Mod-i", run: (v) => toggle(v, I) },
 		{ key: "Mod-u", run: (v) => toggle(v, U) },
+		{ key: "Mod-Alt-m", run: comment },
 		{
 			key: "Mod-a",
 			run: (v) => {
@@ -583,19 +658,34 @@ function copyOut(state: EditorState): { plain: string; html: string; own: string
 		plain.push(runs.map((r) => r.text).join(""));
 		own.push((full ? line.text.slice(0, p.at) : "") + (a === 0 && b === p.body.length ? p.body : toMarkdown(runs, false)));
 		const tag = full ? "h" + Math.min(6, p.at - 1) : "p";
+		// (the signs of comments mean something only here)
 		html.push(`<${tag}>${runs.map((r) => ((s) => ((s = r.f & U ? `<u>${s}</u>` : s), (s = r.f & I ? `<i>${s}</i>` : s), r.f & B ? `<b>${s}</b>` : s))(esc(r.text))).join("")}</${tag}>`);
 	}
-	return { plain: plain.join("\n"), html: html.join(""), own: own.join("\n") };
+	// what the comments in it say goes along, for another Loom
+	const ids = new Set(own.flatMap(numbersIn)), threads = state.field(saidField);
+	const said = [...ids].flatMap((id) => (threads.has(id) ? threadLines(threads.get(id)!) : []));
+	return { plain: plain.join("\n"), html: html.join(""), own: [...said, ...own].join("\n") };
 }
 function pasteIn(view: EditorView, data: DataTransfer): boolean {
 	const own = data.getData(OWN), html = data.getData("text/html"), text = data.getData("text/plain");
-	let lines: string[];
-	if (own) lines = own.split("\n");
-	else if (html) lines = readHtml(html).paras.map(lineOf);
-	else lines = readPlain(text.replace(/\n$/, "")).paras.map((p) => (p.runs.length ? toMarkdown(p.runs) : ""));
-	if (!own && html && !lines.some((l) => l.trim())) lines = readPlain(text).paras.map((p) => (p.runs.length ? toMarkdown(p.runs) : ""));
-	if (!lines.some((l) => l)) return !!(own || html || text);
+	let lines: string[], threads = new Map<number, Thread>();
 	const { doc, selection } = view.state, { from, to } = selection.main;
+	const take = (s: Source, line: (p: Para) => string) => {
+		threads = new Map(s.comments.map((t) => [t.id, t]));
+		return s.paras.map(line);
+	}, plainLine = (p: Para) => (p.runs.length ? toMarkdown(p.runs) : "");
+	if (own) {
+		const all = own.split("\n");
+		let n = 0;
+		while (n < all.length && readComment(all[n])) n++;
+		threads = readThreads(all.slice(0, n));
+		lines = all.slice(n);
+	} else if (html) lines = take(readHtml(html), lineOf);
+	else lines = take(readPlain(text.replace(/\n$/, "")), plainLine);
+	if (!own && html && !lines.some((l) => l.trim())) lines = take(readPlain(text), plainLine);
+	if (!lines.some((l) => l)) return !!(own || html || text);
+	const { lines: put, said } = bringIn(view.state, lines, threads, !!own, from, to);
+	lines = put;
 	const a = doc.lineAt(from), pa = partOf(a.text), own1 = (l: string) => !!(headingOf(l) || markOf(l));
 	// a heading or a mark needs a line of its own
 	if (pa.head && lines.length === 1 && own1(lines[0])) lines = [partOf(lines[0]).body];
@@ -603,8 +693,147 @@ function pasteIn(view: EditorView, data: DataTransfer): boolean {
 		if (own1(lines[0]) && (pa.head || from > a.from)) lines.unshift("");
 		if (own1(lines[lines.length - 1])) lines.push("");
 	}
-	view.dispatch({ changes: { from, to, insert: lines.join("\n") }, userEvent: "input.paste", scrollIntoView: true });
+	view.dispatch({ changes: { from, to, insert: lines.join("\n") }, effects: said.length ? bringSaid.of(said) : [], userEvent: "input.paste", scrollIntoView: true });
 	return true;
+}
+/** Numbers for the comments that come with some lines. Those cut from this Loom find their own again; a copy of words that are still there comes without. */
+function bringIn(state: EditorState, lines: string[], threads: Map<number, Thread>, own: boolean, from: number, to: number): { lines: string[]; said: string[] } {
+	const { doc } = state, here = state.field(saidField), to1 = new Map<number, number | undefined>(), said: string[] = [];
+	let next = lastNumber(state);
+	const rest = doc.sliceString(0, from) + "\n" + doc.sliceString(to);
+	for (const id of new Set(lines.flatMap(numbersIn))) {
+		const t = threads.get(id), mine = here.get(id);
+		if (own && mine && (!t || mine.said[0].text === t.said[0].text)) to1.set(id, rest.includes(`%%c${id}%%`) ? undefined : id);
+		else if (t) {
+			to1.set(id, ++next);
+			said.push(...threadLines({ ...t, id: next }));
+		}
+	}
+	return { lines: lines.map((l) => (l.includes("%%") ? renumber(l, (id) => to1.get(id)) : l)), said };
+}
+const lastNumber = (state: EditorState): number => {
+	let n = Math.max(0, ...state.field(saidField).keys());
+	for (const it = state.doc.iterLines(); !it.next().done; ) if (it.value.includes("%%c")) for (const m of it.value.matchAll(/%%c(\d{1,7})%%/g)) n = Math.max(n, +m[1]);
+	return n;
+};
+
+// --- comments ---
+
+/** The words to comment on: what is selected, or the word at the cursor. */
+function wordsAt(state: EditorState, at?: number): { from: number; to: number } | null {
+	const { doc } = state, sel = state.selection.main;
+	if (!sel.empty && (at === undefined || (at >= sel.from && at <= sel.to))) {
+		let { from, to } = sel;
+		while (from < to && /\s/.test(doc.sliceString(from, from + 1))) from++;
+		while (to > from && /\s/.test(doc.sliceString(to - 1, to))) to--;
+		return from < to && lettersIn(doc, from, to) ? { from, to } : null;
+	}
+	const pos = at ?? sel.head, line = doc.lineAt(pos), p = partOf(line.text);
+	if (markOf(line.text)) return null;
+	const shown = plainText(p.body), i = shownAt(p.body, Math.max(0, Math.min(p.body.length, pos - line.from - p.at)));
+	const letter = /[\p{L}\p{M}\p{N}'’\-]/u;
+	let a = i, b = i;
+	while (a > 0 && letter.test(shown[a - 1])) a--;
+	while (b < shown.length && letter.test(shown[b])) b++;
+	if (a === b) return null;
+	return { from: skipRight(doc, line.from + p.at + sourceAt(p.body, a)), to: line.from + p.at + sourceAt(p.body, b) };
+}
+function lettersIn(doc: Text, from: number, to: number): boolean {
+	for (let n = doc.lineAt(from).number; n <= doc.lineAt(to).number; n++) {
+		const line = doc.line(n), p = partOf(line.text);
+		if (!markOf(line.text) && toRuns(p.body, Math.max(0, Math.min(p.body.length, from - line.from - p.at)), Math.max(0, Math.min(p.body.length, to - line.from - p.at))).some((r) => r.text.trim())) return true;
+	}
+	return false;
+}
+/** Where the cursor is after signs have come or gone around it: at the same letter. */
+function sameLetter(state: EditorState, spec: ChangeSpec): { changes: ChangeSpec; selection: EditorSelection } {
+	const { doc, selection } = state, changes = state.changes(spec), after = changes.apply(doc);
+	const at = (pos: number) => {
+		// (the story's own lines stay as they are, so they are counted from its end)
+		const line = doc.lineAt(pos), p = partOf(line.text), now = after.line(Math.max(1, after.lines - doc.lines + line.number)), q = partOf(now.text);
+		return now.from + q.at + sourceAt(q.body, shownAt(p.body, Math.max(0, Math.min(p.body.length, pos - line.from - p.at))));
+	};
+	return { changes, selection: EditorSelection.single(at(selection.main.anchor), at(selection.main.head)) };
+}
+/** Say something about these words. Words that have a comment already, and no others, get an answer to it. */
+export function addComment(state: EditorState, from: number, to: number, text: string, when = stamp()): TransactionSpec & { id: number } {
+	const { doc } = state, changes: { from: number; to: number; insert: string }[] = [], front = frontLines(doc), id = lastNumber(state) + 1;
+	let there = 0;
+	for (let n = Math.max(front + 1, doc.lineAt(from).number); n <= doc.lineAt(to).number; n++) {
+		const line = doc.line(n), p = partOf(line.text);
+		if (markOf(line.text)) continue;
+		const clip = (x: number) => shownAt(p.body, Math.max(0, Math.min(p.body.length, x - line.from - p.at)));
+		const a = clip(from), b = clip(to), was = toRuns(p.body);
+		if (a >= b) continue;
+		const now = join(paint(was, a, b, id));
+		if (!there) there = commentOf(runAt(was, a));
+		if (!sameRuns(now, was)) changes.push({ from: line.from, to: line.to, insert: line.text.slice(0, p.at) + toMarkdown(now, !p.head) + line.text.slice(p.at + p.body.length) });
+	}
+	const said = { who: "", when, text };
+	if (!changes.length && there) return { ...saidEdit(state, there, (t) => ({ ...t, done: false, said: [...t.said, said] })), id: there };
+	const at = front >= doc.lines ? doc.length : doc.line(front + 1).from;
+	return { ...sameLetter(state, [{ from: at, insert: threadLines({ id, done: false, said: [said] })[0] + "\n" }, ...changes]), annotations: [whole.of(true), isolateHistory.of("full")], userEvent: "loom.comment", id };
+}
+function runAt(runs: Run[], at: number): number {
+	let i = 0;
+	for (const r of runs) if (at < (i += r.text.length)) return r.f;
+	return 0;
+}
+/** Change what a comment says, or whether it is settled. With nothing left to say, it goes, and its signs with it. */
+export function saidEdit(state: EditorState, id: number, to: (t: Thread) => Thread | null): TransactionSpec {
+	const { doc } = state, front = frontLines(doc), t = state.field(saidField).get(id), edits: LineEdit[] = [];
+	if (!t) return {};
+	const now = to(t), lines = now && now.said.length ? threadLines(now) : [];
+	let at = -1;
+	for (let n = 1; n <= front; n++) if (readComment(doc.line(n).text)?.id === id) {
+		edits.push({ at: n - 1, del: 1, ins: [] });
+		if (at < 0) at = n - 1;
+	}
+	if (lines.length) edits[0].ins = lines;
+	else for (let n = front + 1; n <= doc.lines; n++) {
+		const l = doc.line(n).text;
+		if (l.includes(`c${id}%%`)) edits.push({ at: n - 1, del: 1, ins: [renumber(l, (x) => (x === id ? undefined : x))] });
+	}
+	return { ...sameLetter(state, toChanges(doc, edits)), annotations: [whole.of(true), isolateHistory.of("full")], userEvent: "loom.comment" };
+}
+function comment(view: EditorView): boolean {
+	const w = wordsAt(view.state);
+	if (w) view.dispatch({ effects: setDraft.of(w) });
+	return true;
+}
+
+/** The comments that Word wrote into the text as "[AS1]", as comments: how many, and the change that makes them so. */
+export function marksInText(state: EditorState): { count: number; spec: TransactionSpec } | null {
+	const { doc } = state, story = state.field(storyField);
+	if (!doc.toString().includes("[")) return null;
+	const at: number[] = [], rows: { runs: Run[]; own: boolean }[] = [], lines: Part[] = [];
+	for (let n = story.front + 1; n <= doc.lines; n++) {
+		const text = doc.line(n).text;
+		if (markOf(text)) continue;
+		const p = partOf(text);
+		at.push(n - 1);
+		lines.push(p);
+		rows.push({ runs: toRuns(p.body), own: !p.head });
+	}
+	const got = takeMarks(rows, lastNumber(state));
+	if (!got) return null;
+	const edits: LineEdit[] = [{ at: story.front, del: 0, ins: got.threads.flatMap(threadLines) }], gone = new Set<number>();
+	got.changed.forEach((runs, i) => {
+		const text = doc.line(at[i] + 1).text, p = lines[i];
+		if (!runs) gone.add(at[i]);
+		edits.push({ at: at[i], del: 1, ins: runs ? [text.slice(0, p.at) + toMarkdown(runs, !p.head) + text.slice(p.at + p.body.length)] : [] });
+	});
+	// a note that held nothing else goes with them
+	for (const s of story.scenes) for (const n of s.notes) {
+		if (n.mark < 0 || n.title || n.color || n.from === n.to) continue;
+		let all = false;
+		for (let i = n.from; i < n.to; i++) {
+			if (gone.has(i)) all = true;
+			else if (doc.line(i + 1).length) { all = false; break; }
+		}
+		if (all) edits.push({ at: n.mark, del: 1, ins: [] });
+	}
+	return { count: got.threads.length, spec: { changes: toChanges(doc, edits), annotations: [whole.of(true), isolateHistory.of("full")], userEvent: "loom.comment" } };
 }
 const clipboard = Prec.high(
 	EditorView.domEventHandlers({
@@ -666,6 +895,8 @@ export function nameOf(doc: Text, n: { title: string; from: number; to: number }
 
 interface Box { key: string; cls: string; top: number; left: number; width?: number; height?: number }
 interface Tab { key: string; at: At; pos: number; top: number; max: number; title: string; color: string; inside: boolean }
+/** A comment as it stands beside the page; the one being written is number 0. */
+interface Say { id: number; top: number; want: number; thread: Thread | null; lit: boolean }
 interface Shot {
 	boxes: Box[];
 	tabs: Tab[];
@@ -674,11 +905,22 @@ interface Shot {
 	slot: number | null;
 	split: number | null;
 	grip: { top: number; at: At } | null;
+	says: Say[];
+	/** Whether there is room for the comments beside the page, and how far it steps aside to make some. */
+	beside: boolean;
+	shift: number;
+	/** Where the words end that could be commented on. */
+	sel: number | null;
 	left: number;
 	width: number;
 	narrow: boolean;
 }
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const dayOf = (when: string): string => {
+	const [y, m, d] = when.slice(0, 10).split("-").map(Number);
+	return `${d} ${MONTHS[m - 1] ?? ""}${y === new Date().getFullYear() ? "" : " " + y}`;
+};
 const PAD = 90;
 class Margins implements PluginValue {
 	private under: HTMLElement;
@@ -692,6 +934,11 @@ class Margins implements PluginValue {
 	private grip: HTMLElement;
 	private slot: HTMLElement;
 	private last = "";
+	private says = new Map<number, HTMLElement>();
+	private sayer: HTMLElement;
+	/** What is being written in a comment, and the comment that is open where there is no room for all. */
+	private writing: { id: number; el: HTMLElement; end(keep: boolean, back: boolean): void } | null = null;
+	private opened = 0;
 	private stop = new AbortController();
 	private scrolling = 0;
 
@@ -707,6 +954,7 @@ class Margins implements PluginValue {
 		this.over.addEventListener("mousedown", (e) => (e.target as HTMLElement).isContentEditable || e.preventDefault());
 		this.pill = this.over.createDiv({ cls: "lm-pill" });
 		this.splitter = this.button(this.over, "lm-split", "separator-horizontal", "Split here", () => split(this.view));
+		this.sayer = this.button(this.over, "lm-split is-comment", "message-square-plus", "Comment", () => comment(this.view));
 		this.grip = this.over.createDiv({ cls: "lm-grip", attr: { "aria-label": "Drag to move this note" } });
 		host.icon(this.grip, "grip-vertical");
 		this.slot = this.over.createDiv({ cls: "lm-slot" });
@@ -720,6 +968,9 @@ class Margins implements PluginValue {
 		s.addEventListener("scroll", () => this.hover && ((this.hover = null), this.measure()), sig);
 		view.contentDOM.addEventListener("keydown", () => this.hover && ((this.hover = null), this.measure()), sig);
 		this.grip.addEventListener("pointerdown", (e) => this.lift(e), sig);
+		s.addEventListener("pointerdown", (e) => {
+			if (this.opened && !(e.target as HTMLElement).closest(".lm-say")) (this.opened = 0), this.measure();
+		}, sig);
 		this.measure();
 	}
 	private button(into: HTMLElement, cls: string, icon: string, text: string, run: () => void): HTMLElement {
@@ -730,6 +981,11 @@ class Margins implements PluginValue {
 		b.addEventListener("click", run);
 		return b;
 	}
+	/** Keep what is being written in the margins. */
+	finish(): void {
+		this.writing?.end(true, false);
+		if (this.editing) this.editing.el.blur();
+	}
 	destroy(): void {
 		this.stop.abort();
 		this.drag?.ghost.remove();
@@ -739,7 +995,7 @@ class Margins implements PluginValue {
 	}
 	update(u: ViewUpdate): void {
 		if (this.editing && u.docChanged) this.editing.pos = u.changes.mapPos(this.editing.pos, 1);
-		if (u.docChanged || u.selectionSet || u.focusChanged || u.geometryChanged || u.viewportChanged) this.measure();
+		if (u.docChanged || u.selectionSet || u.focusChanged || u.geometryChanged || u.viewportChanged || u.transactions.some((t) => t.effects.length)) this.measure();
 	}
 	measure(): void {
 		this.view.requestMeasure({ key: this, read: (v) => this.read(v), write: (shot) => this.write(shot) });
@@ -753,7 +1009,7 @@ class Margins implements PluginValue {
 		const block = (line: number) => view.lineBlockAt(doc.line(line + 1).from);
 		const top = (line: number) => base + block(line).top, bottom = (line: number) => base + block(line).bottom;
 		const pad = parseFloat(getComputedStyle(view.contentDOM).getPropertyValue("--lm-pad")) || PAD;
-		const shot: Shot = { boxes: [], tabs: [], pill: null, slot: null, split: null, grip: null, left, width, narrow };
+		const shot: Shot = { boxes: [], tabs: [], pill: null, slot: null, split: null, grip: null, says: [], beside: false, shift: 0, sel: null, left, width, narrow };
 		const a = doc.lineAt(view.viewport.from).number - 1, z = doc.lineAt(view.viewport.to).number - 1;
 		const sel = state.selection.main, cur = view.hasFocus && !this.drag ? noteAt(story, doc.lineAt(sel.head).number - 1) : null;
 		const y = this.drag ? null : this.hover?.y ?? null;
@@ -799,6 +1055,7 @@ class Margins implements PluginValue {
 			});
 			if (this.drag && !s.notes.length) drops.push({ y: end - 20, to: [si, 0] });
 		});
+		this.readSays(view, shot, a, z, box);
 		if (this.drag) {
 			const at = this.drag.y - box.top + sc.scrollTop;
 			drops.sort((p, q) => Math.abs(p.y - at) - Math.abs(q.y - at));
@@ -808,9 +1065,53 @@ class Margins implements PluginValue {
 		return shot;
 	}
 
+	private readSays(view: EditorView, shot: Shot, a: number, z: number, box: DOMRect): void {
+		const { state } = view, { doc } = state, sc = view.scrollDOM, said = state.field(saidField), show = this.host.comments(), sel = state.selection.main;
+		const place = (pos: number) => {
+			const c = view.coordsAtPos(pos, 1);
+			return c && c.top - box.top + sc.scrollTop;
+		};
+		const half = (sc.clientWidth - shot.width) / 2, room = sc.clientWidth - shot.left - shot.width;
+		if (show !== "off" && (state.field(draftField) || [...said.values()].some((t) => !t.done || show === "all"))) shot.shift = Math.max(0, Math.min(262 - half, half - 150));
+		shot.beside = room >= 210;
+		if (!sel.empty && view.hasFocus && !this.drag) {
+			const c = view.coordsAtPos(sel.head, sel.head > sel.anchor ? -1 : 1);
+			if (c && lettersIn(doc, sel.from, sel.to)) shot.sel = (c.top + c.bottom) / 2 - box.top + sc.scrollTop;
+		}
+		const lit = litIn(state), draft = state.field(draftField), seen = new Set<number>();
+		if (said.size && show !== "off") {
+			for (let n = a + 1; n <= z + 1; n++) {
+				const line = doc.line(n);
+				if (!line.text.includes("%%c")) continue;
+				const p = partOf(line.text), { flags, hidden } = inlineOf(p);
+				for (let i = 0; i < p.body.length; i++) {
+					const id = hidden[i] ? 0 : commentOf(flags[i]);
+					if (!id || seen.has(id)) continue;
+					seen.add(id);
+					const t = said.get(id), top = t && (!t.done || show === "all" || this.writing?.id === id) ? place(line.from + p.at + i) : null;
+					if (t && top !== null) shot.says.push({ id, top, want: top, thread: t, lit: lit === id || this.opened === id || this.writing?.id === id });
+				}
+			}
+		}
+		if (draft) {
+			const top = place(draft.from);
+			if (top !== null) shot.says.push({ id: 0, top, want: top, thread: null, lit: true });
+		}
+		// each beside its words, and where they are close together, the one looked at first and the others around it
+		const list = shot.says.sort((x, y) => x.want - y.want), high = (s: Say) => (this.says.get(s.id)?.offsetHeight ?? 64) + 8;
+		const from = Math.max(0, list.findIndex((s) => s.lit));
+		for (let i = from + 1; i < list.length; i++) list[i].top = Math.max(list[i].want, list[i - 1].top + high(list[i - 1]));
+		for (let i = from - 1; i >= 0; i--) list[i].top = Math.min(list[i].want, list[i + 1].top - high(list[i]));
+	}
+
 	private write(shot: Shot): void {
 		const px = (n: number) => Math.round(n * 2) / 2 + "px";
-		const root = this.view.dom;
+		const root = this.view.dom, shift = px(shot.shift);
+		if ((root.style.getPropertyValue("--lm-shift") || "0px") !== shift) {
+			root.style.setProperty("--lm-shift", shift);
+			this.view.requestMeasure();
+			window.requestAnimationFrame(() => this.measure());
+		}
 		if (root.hasClass("is-narrow") !== shot.narrow) {
 			root.toggleClass("is-narrow", shot.narrow);
 			this.view.requestMeasure(); // the titles take other room now
@@ -916,17 +1217,158 @@ class Margins implements PluginValue {
 			this.pill.style.left = shot.narrow ? "" : px(right + 14);
 			this.pill.style.right = shot.narrow ? `calc(100% - ${px(right - 10)})` : "";
 		}
-		this.splitter.toggleClass("is-on", shot.split !== null && !p);
-		if (shot.split !== null) {
-			this.splitter.style.top = px(shot.split);
-			this.splitter.style.left = px(shot.narrow ? right - 46 : right + 22);
+		for (const [el, y] of [[this.splitter, shot.split], [this.sayer, shot.sel]] as const) {
+			// (on a line that has a comment's own sign there, Ctrl+Enter still splits)
+			const crowded = el === this.splitter && y !== null && !shot.beside && shot.says.some((s) => Math.abs(s.want + 14 - y) < 24);
+			el.toggleClass("is-on", y !== null && !p && !crowded);
+			if (y === null) continue;
+			// beside a comment there is only room on the paper
+			const taken = shot.beside && shot.says.some((s) => y > s.top - 22 && y < s.top + (this.says.get(s.id)?.offsetHeight ?? 64) + 22), inside = shot.narrow || taken;
+			el.toggleClass("is-in", inside);
+			el.style.top = px(y);
+			el.style.left = px(inside ? right - 46 : right + 22);
 		}
+		this.writeSays(shot, px, right);
 		this.grip.toggleClass("is-on", !!shot.grip);
 		if (shot.grip) {
 			this.grip.style.top = px(shot.grip.top);
 			this.grip.style.left = px(shot.left + (shot.narrow ? 6 : 30));
 			(this.grip as unknown as { at: At }).at = shot.grip.at;
 		}
+	}
+
+	private writeSays(shot: Shot, px: (n: number) => string, right: number): void {
+		const seen = new Set<number>(), width = Math.min(284, this.view.scrollDOM.clientWidth - right - 40);
+		let fresh = false;
+		for (const s of shot.says) {
+			seen.add(s.id);
+			let el = this.says.get(s.id);
+			const sig = JSON.stringify([s.thread, width]);
+			if (!el) {
+				el = this.over.createDiv({ cls: "lm-say" });
+				this.says.set(s.id, el);
+				const point = (id: number) => this.view.state.field(litField) !== id && this.view.dispatch({ effects: setLit.of(id) });
+				if (s.id) {
+					el.addEventListener("pointerenter", () => point(s.id));
+					el.addEventListener("pointerleave", () => point(0));
+				}
+			}
+			if (el.dataset.sig !== sig && this.writing?.id !== s.id) {
+				el.dataset.sig = sig;
+				this.fill(el, s);
+				fresh = true;
+			}
+			const dot = !shot.beside && !(this.opened === s.id || this.writing?.id === s.id);
+			if (el.hasClass("is-dot") !== dot) fresh = true;
+			el.toggleClass("is-dot", dot);
+			el.toggleClass("is-over", !shot.beside && !dot);
+			el.toggleClass("is-lit", s.lit);
+			el.toggleClass("is-done", !!s.thread?.done);
+			el.style.width = shot.beside ? px(width) : "";
+			el.style.top = px(shot.beside ? s.top : dot ? s.want : s.want + 32);
+			el.style.left = shot.beside ? px(right + 22) : "";
+			el.style.right = shot.beside ? "" : `calc(100% - ${px(right - (dot ? 8 : -6))})`;
+		}
+		this.says.forEach((el, id) => {
+			if (seen.has(id) || this.writing?.id === id) return;
+			el.remove();
+			this.says.delete(id);
+		});
+		// their heights are only known now
+		if (fresh) window.requestAnimationFrame(() => this.measure());
+	}
+	private fill(el: HTMLElement, s: Say): void {
+		el.empty();
+		this.host.icon(el.createSpan({ cls: "lm-ic lm-say-dot" }), "message-square");
+		const { id } = s;
+		if (!s.thread) {
+			const p = el.createDiv({ cls: "lm-said" });
+			return this.say(p, 0, "", (text, at) => {
+				const v = this.view, w = v.state.field(draftField);
+				if (text && w) {
+					v.dispatch(addComment(v.state, w.from, w.to, text));
+				}
+				v.dispatch({ effects: setDraft.of(null), ...(at ? { selection: { anchor: settle(v.state.doc, v.state.selection.main.to, false) } } : {}) });
+			});
+		}
+		const tools = el.createDiv({ cls: "lm-say-tools" });
+		const tool = (icon: string, label: string, run: () => void) => {
+			const b = tools.createEl("button", { attr: { "aria-label": label } });
+			this.host.icon(b, icon);
+			b.addEventListener("click", () => (this.writing?.end(true, false), (this.opened = 0), run()));
+		};
+		const change = (to: (t: Thread) => Thread | null, say = "") => {
+			this.view.dispatch(saidEdit(this.view.state, id, to));
+			if (say) this.host.say(say, true);
+		};
+		if (s.thread.done) tool("rotate-ccw", "Open again", () => change((t) => ({ ...t, done: false })));
+		else tool("check", "Resolve", () => change((t) => ({ ...t, done: true }), "Comment resolved."));
+		tool("trash-2", "Delete comment", () => change(() => null, "Comment deleted."));
+		s.thread.said.forEach((one, i) => {
+			const meta = [one.who, one.when && dayOf(one.when)].filter(Boolean).join(", ");
+			if (meta || i) el.createEl("small", { text: meta });
+			const p = el.createDiv({ cls: "lm-said", text: one.text });
+			p.addEventListener("click", () => {
+				if (el.hasClass("is-dot")) return;
+				if (this.writing?.el === p) return;
+				this.writing?.end(true, false);
+				this.say(p, id, one.text, (text) => {
+					if (text !== one.text) change((t) => ({ ...t, said: t.said.flatMap((x, k) => (k !== i ? [x] : text ? [{ ...x, text }] : [])) }), text ? "" : "Comment deleted.");
+				});
+			});
+		});
+		el.onclick = (e) => {
+			if (el.hasClass("is-dot")) {
+				this.opened = id;
+				this.measure();
+			} else if (!(e.target as HTMLElement).closest("button, .lm-said")) this.view.dispatch({ effects: EditorView.scrollIntoView(this.placeOf(id), { y: "nearest", yMargin: 140 }) });
+		};
+	}
+	private placeOf(id: number): number {
+		const { doc } = this.view.state, i = doc.toString().indexOf(`%%c${id}%%`);
+		return i < 0 ? this.view.state.selection.main.head : i;
+	}
+	/** Write what a comment says, where it stands. */
+	private say(p: HTMLElement, id: number, text: string, done: (text: string, back: boolean) => void): void {
+		p.setText(text);
+		p.dataset.hint = "What do you want to remember here?";
+		p.contentEditable = "plaintext-only";
+		p.addClass("is-editing");
+		const ac = new AbortController();
+		const end = (keep: boolean, back: boolean) => {
+			if (this.writing?.el !== p) return;
+			this.writing = null;
+			ac.abort();
+			p.contentEditable = "false";
+			p.removeClass("is-editing");
+			const now = (p.textContent ?? "").replace(/\u00a0/g, " ").trim();
+			if (!keep || !now) p.setText(text);
+			const el = this.says.get(id);
+			if (el) delete el.dataset.sig;
+			done(keep ? now : text, back);
+			if (back) this.view.focus();
+			this.measure();
+		};
+		this.writing = { id, el: p, end };
+		p.addEventListener("keydown", (e) => {
+			e.stopPropagation();
+			if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey && !e.isComposing)) {
+				e.preventDefault();
+				end(e.key === "Enter", true);
+			}
+		}, ac);
+		p.addEventListener("input", () => this.measure(), ac);
+		// (another window in front is no reason to stop)
+		p.addEventListener("blur", () => p.ownerDocument.hasFocus() && end(true, false), ac);
+		window.setTimeout(() => {
+			if (this.writing?.el !== p) return;
+			p.focus({ preventScroll: true });
+			const range = document.createRange(), sel = window.getSelection();
+			range.selectNodeContents(p);
+			range.collapse(false);
+			sel?.removeAllRanges();
+			sel?.addRange(range);
+		});
 	}
 
 	/** Write a note's title where it stands. */
@@ -977,7 +1419,7 @@ class Margins implements PluginValue {
 			if (el) this.edit(el);
 		};
 		if (this.tabs.has(key)) return go();
-		window.setTimeout(go, 60);
+		window.setTimeout(go, 140);
 	}
 
 	private lift(e: PointerEvent): void {
@@ -1070,7 +1512,7 @@ export class LoomPage {
 	private fresh(text: string, name: string): EditorState {
 		const { host } = this;
 		const extensions: Extension[] = [
-			keeper, pending, storyField, nameField.init(() => name), dressField, foundField, letters, keys, clipboard,
+			keeper, pending, storyField, saidField, litField, draftField, nameField.init(() => name), dressField, foundField, letters, keys, clipboard,
 			history({ newGroupDelay: 400 }),
 			keymap.of([...historyKeymap, ...standardKeymap]),
 			this.margins,
@@ -1160,10 +1602,21 @@ export class LoomPage {
 		this.view.plugin(this.margins)?.editTitle(at);
 	}
 	/** Put the cursor at a line and bring it into view, near the top. */
-	goTo(line: number, focus = true): void {
+	goTo(line: number, focus = true, down = 120): void {
 		const l = this.doc.line(Math.min(this.doc.lines, line + 1)), pos = settle(this.doc, l.from + partOf(l.text).at, true);
-		this.view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 120 }) });
+		this.view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: down }) });
 		if (focus) this.view.focus();
+	}
+	/** Bring a note to a height on the screen. The cursor goes there too, unless it is in it already. */
+	show(at: At, down: number): void {
+		const n = this.story.scenes[at[0]]?.notes[at[1]], { view, doc } = this;
+		if (!n) return;
+		const here = this.at;
+		if (!here || here[0] !== at[0] || here[1] !== at[1]) return this.goTo(n.from === n.to ? Math.max(0, n.mark) : n.from, true, down);
+		const top = doc.line(Math.min(doc.lines, n.from + 1)).from, { head } = view.state.selection.main;
+		const far = view.lineBlockAt(head).bottom - view.lineBlockAt(top).top > view.scrollDOM.clientHeight * 0.55;
+		view.dispatch({ effects: EditorView.scrollIntoView(far ? head : top, { y: "start", yMargin: down }) });
+		view.focus();
 	}
 	find(query: string): number {
 		this.view.dispatch({ effects: setQuery.of(query) });
@@ -1180,6 +1633,51 @@ export class LoomPage {
 		if (i < 0 || i >= hits.length) i = d > 0 ? 0 : hits.length - 1;
 		this.view.dispatch({ selection: EditorSelection.single(hits[i].from, hits[i].to), effects: EditorView.scrollIntoView(hits[i].from, { y: "center" }) });
 		return i + 1;
+	}
+	/** Begin a comment on what is selected, or on the word at the cursor. */
+	comment(): boolean {
+		return !!wordsAt(this.view.state) && comment(this.view);
+	}
+	get canComment(): boolean {
+		return !!wordsAt(this.view.state);
+	}
+	get said(): Map<number, Thread> {
+		return this.view.state.field(saidField);
+	}
+	/** How many comments in some lines are still open. */
+	openIn(from: number, to: number): number {
+		const { said, doc } = this, ids = new Set<number>();
+		if (said.size) for (let i = from; i < to; i++) for (const id of numbersIn(doc.line(i + 1).text)) if (said.get(id)?.done === false) ids.add(id);
+		return ids.size;
+	}
+	redraw(): void {
+		this.view.plugin(this.margins)?.measure();
+	}
+	/** Keep what is being written in the margins. */
+	finish(): void {
+		this.view.plugin(this.margins)?.finish();
+	}
+	get wordMarks(): number {
+		return marksInText(this.view.state)?.count ?? 0;
+	}
+	takeWordMarks(): number {
+		const got = marksInText(this.view.state);
+		if (got) this.view.dispatch(got.spec);
+		return got?.count ?? 0;
+	}
+	/** Where the notes in sight are on the screen. */
+	places(): Map<string, Spot> {
+		const { view, story, doc } = this, out = new Map<string, Spot>(), paper = view.contentDOM.getBoundingClientRect(), base = view.documentTop;
+		const a = doc.lineAt(view.viewport.from).number - 1, z = doc.lineAt(view.viewport.to).number - 1;
+		story.scenes.forEach((s, si) => {
+			if (s.to - 1 < a || s.from > z) return;
+			s.notes.forEach((n, ni) => {
+				if (n.to - 1 < a || n.from > z || n.from === n.to) return;
+				const top = base + view.lineBlockAt(doc.line(n.from + 1).from).top, foot = base + view.lineBlockAt(doc.line(n.to).from).bottom;
+				out.set(si + "." + ni, { x: paper.left, y: top, w: paper.width, h: foot - top });
+			});
+		});
+		return out;
 	}
 	replaceSelection(text: string): void {
 		this.view.dispatch(this.view.state.replaceSelection(text), { userEvent: "input.paste" });
@@ -1204,4 +1702,4 @@ export class LoomPage {
 }
 
 /** For the tests: what can be tried without a window. */
-export const parts = { setup: [keeper, pending, storyField], pending, partOf, settle, skipRight, remove, enter, toggle, step, copyOut, difference };
+export const parts = { setup: [keeper, pending, storyField, saidField, litField, draftField], pending, bringIn, partOf, settle, skipRight, remove, enter, toggle, step, copyOut, difference };

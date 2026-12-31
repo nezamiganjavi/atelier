@@ -16,6 +16,7 @@ export const LOOM_KEY = "loom";
 const SIZE = "yarn-loom-size";
 const SPOTS = "yarn-loom-spots";
 const SAVED_TO = "yarn-loom-word-files";
+const ASKED = "yarn-loom-asked-marks";
 
 export interface LoomPlugin {
 	app: App;
@@ -60,6 +61,7 @@ export class LoomView extends TextFileView {
 			[["Mod"], ["Enter", "Backspace", "Delete", "ArrowLeft", "ArrowRight", "Home", "End", "a", "b", "i", "u", "f", "z", "y"]],
 			[["Mod", "Shift"], ["z", "ArrowLeft", "ArrowRight", "Home", "End"]],
 			[["Alt"], ["ArrowUp", "ArrowDown"]],
+			[["Mod", "Alt"], ["m"]],
 		];
 		for (const [mods, keys] of own) for (const k of keys) this.scope.register(mods, k, () => undefined);
 	}
@@ -93,6 +95,7 @@ export class LoomView extends TextFileView {
 		this.loom?.rename(file.basename);
 	}
 	async onClose(): Promise<void> {
+		this.loom?.finish();
 		await super.onClose();
 		this.loom?.destroy();
 		this.loom = null;
@@ -160,6 +163,8 @@ export class LoomView extends TextFileView {
 					b.addEventListener("click", undo);
 				}
 			},
+			asks: !!file && !local<number>(app, ASKED)[file.path],
+			asked: () => view.file && app.saveLocalStorage(ASKED, { ...local<number>(app, ASKED), [view.file.path]: 1 }),
 			exportWord: () => void this.exportWord(),
 			spellcheck: !!(app.vault as unknown as { getConfig?(k: string): unknown }).getConfig?.("spellcheck"),
 			get chromeHidden() {
@@ -222,6 +227,7 @@ export class LoomView extends TextFileView {
 	async exportWord(): Promise<void> {
 		const { file, loom, app } = this;
 		if (!file || !loom) return;
+		loom.finish();
 		const look = this.look(), text = loom.page.text();
 		const name = file.basename.replace(/[\\/:*?"<>|]/g, "-");
 		try {
@@ -386,7 +392,7 @@ export class LoomImport extends Modal {
 			return;
 		}
 		const words = countWords(source.paras.flatMap((p) => [...p.runs.map((r) => r.text), "\n"]).join(""));
-		el.createDiv({ cls: "lm-got", text: `${words.toLocaleString("en")} word${words === 1 ? "" : "s"}` });
+		el.createDiv({ cls: "lm-got", text: `${words.toLocaleString("en")} word${words === 1 ? "" : "s"}${source.comments.length ? ` and ${source.comments.length} comment${source.comments.length === 1 ? "" : "s"}` : ""}` });
 		// where it begins and ends, to see that it is the right part
 		const lines = source.paras.map((p) => p.runs.map((r) => r.text).join("").replace(/\s+/g, " ").trim()).filter(Boolean);
 		const ends = el.createDiv({ cls: "lm-ends" });
@@ -398,7 +404,7 @@ export class LoomImport extends Modal {
 		named.addText((t) => t.setValue(this.name).onChange((v) => (this.name = v)));
 
 		const count = (cut: Cut) => {
-			const s = readLines(toLoom(source.paras, this.name, cut, this.keep).split("\n"));
+			const s = readLines(toLoom(source, this.name, cut, this.keep).split("\n"));
 			return { notes: s.scenes.reduce((n, x) => n + x.notes.length, 0), scenes: s.scenes.filter((x) => x.head >= 0).length };
 		};
 		el.createDiv({ cls: "lm-ask", text: "Where does a note begin?" });
@@ -427,7 +433,7 @@ export class LoomImport extends Modal {
 					if (this.busy) return;
 					this.busy = true;
 					try {
-						const f = await makeLoom(this.app, this.name, toLoom(source.paras, this.name, this.cut, this.keep), this.into);
+						const f = await makeLoom(this.app, this.name, toLoom(source, this.name, this.cut, this.keep), this.into);
 						this.close();
 						this.done(f);
 					} catch (e) {

@@ -695,7 +695,7 @@ export class Weave {
 		bb.addEventListener("click", () => this.toggleBasket());
 		const tools = el("div", "tools", bar);
 		const seg = el("div", "seg", tools);
-		for (const [d, word] of [["titles", "Titles"], ["peek", "Peek"], ["full", "Full"]] as const) {
+		for (const [d, word] of [["full", "Full"], ["peek", "Peek"], ["titles", "Titles"]] as const) {
 			const b = el("button", "", seg, word);
 			b.dataset.density = d;
 			b.addEventListener("click", () => void this.setDensity(d));
