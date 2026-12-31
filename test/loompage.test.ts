@@ -71,6 +71,36 @@ test("keys at the edges of notes and scenes", () => {
 	assert.equal(key(S.replace("def", "d|ef"), "down"), "## One\nabc\n## Two\n%% note: T %%\nd|ef\n%% note %%\nghi");
 });
 
+test("one scene alone: nothing done there reaches the others", () => {
+	const top = "# T\n## One\nfirst\n%% note %%\nlast of one", end = "## Three\nafter\n%% note %%\nend", mid = "## Two\nalpha beta\n%% note: B %%\ngamma\n%% note %%\ndelta";
+	let seed = 7;
+	const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+	for (let round = 0; round < 60; round++) {
+		const v = open(`${top}\n${mid}\n${end}`);
+		v.dispatch({ effects: parts.setAlone.of(v.text.indexOf("## Two")), selection: { anchor: v.text.indexOf("alpha") } });
+		assert.equal(parts.aloneIn(v.state), 1);
+		for (let i = 0; i < 25; i++) {
+			const size = v.state.doc.length;
+			switch (rnd(9)) {
+				case 0: v.dispatch({ selection: { anchor: rnd(size + 1), head: rnd(size + 1) } }); break;
+				case 1: v.dispatch({ selection: { anchor: 0, head: size } }); break;
+				case 2: parts.remove(v, false, rnd(2) === 0); break;
+				case 3: parts.remove(v, true, rnd(2) === 0); break;
+				case 4: parts.enter(v); break;
+				case 5: split(v); break;
+				case 6: nudge(v, rnd(2) ? 1 : -1); break;
+				case 7: parts.step(v, rnd(2) === 0, rnd(2) === 0, false); break;
+				default: v.dispatch({ ...v.state.replaceSelection("x"), userEvent: "input.type" } as TransactionSpec);
+			}
+			const text = v.text, two = text.slice(top.length + 1, -end.length - 1), { from, to } = v.state.selection.main;
+			assert.ok(text.startsWith(top + "\n") && text.endsWith("\n" + end), text);
+			assert.ok(two.startsWith("##"), text);
+			assert.ok(from > top.length && to < text.length - end.length, `${from} ${to}\n${text}`);
+			assert.equal(parts.aloneIn(v.state), 1);
+		}
+	}
+});
+
 test("formatting while typing", () => {
 	let v = open("a *bc|* d");
 	assert.equal(v.type(" x").text, "a *bc x* d");

@@ -43,6 +43,7 @@ import { NotePicker, TaggedPicker } from "./pickers";
 import { PAINTINGS, ofTheDay } from "./pictures";
 import { LOOM_ICON, LOOM_ICON_SVG, LOOM_KEY, LOOM_VIEW, LoomImport, LoomRecut, LoomView, makeLoom } from "./loomview";
 import type { LoomLook } from "./loom";
+import { SCALPEL, SCALPEL_SVG } from "./loompage";
 
 export const VIEW_TYPE = "yarn-view";
 export const WEAVE_VIEW = "yarn-weave";
@@ -220,6 +221,7 @@ export default class YarnPlugin extends Plugin {
 		addIcon(ICON, ICON_SVG);
 		addIcon(WEAVE_ICON, WEAVE_ICON_SVG);
 		addIcon(LOOM_ICON, LOOM_ICON_SVG);
+		addIcon(SCALPEL, SCALPEL_SVG);
 		this.addRibbonIcon(ICON, "Open Yarn", () => void this.activate(true));
 		// Every command has an icon: Obsidian's phone bar shows a question mark for one without.
 		this.addCommand({ id: "open", icon: ICON, name: "Open Yarn", callback: () => void this.activate(true) });
@@ -312,6 +314,17 @@ export default class YarnPlugin extends Plugin {
 				const page = this.app.workspace.getActiveViewOfType(LoomView)?.loom?.page;
 				if (!page?.canComment || page.view.dom.closest<HTMLElement>(".lm-root")?.dataset.mode !== "full") return false;
 				if (!checking) page.comment();
+				return true;
+			},
+		});
+		this.addCommand({
+			id: "surgery-loom",
+			name: "Surgery on this scene of a Loom, or back to the whole story",
+			icon: SCALPEL,
+			checkCallback: (checking) => {
+				const loom = this.app.workspace.getActiveViewOfType(LoomView)?.loom;
+				if (!loom) return false;
+				if (!checking) loom.toggleSurgery();
 				return true;
 			},
 		});

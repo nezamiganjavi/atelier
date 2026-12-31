@@ -21,8 +21,15 @@ export interface PageHost {
 	say(text: string, undo?: boolean): void;
 	/** Which comments stand beside the page. */
 	comments(): CommentsShown;
+	/** The cards of the scene stand left of the page, so it doesn't step aside there. */
+	readonly mini: boolean;
+	surgery(scene: number): void;
 }
 export type CommentsShown = "open" | "all" | "off";
+
+/** The icon of Surgery, as Obsidian knows it. */
+export const SCALPEL = "loom-scalpel";
+export const SCALPEL_SVG = `<g transform="scale(4.16667)" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.65 15.71L21.29 8.07A2.8 2.8 0 0 0 17.33 4.11L9.69 11.75"/><path d="M9.69 11.75L1.91 19.53C5.87 21.65 10.54 20.66 14.21 16.28Z"/></g>`;
 
 /** Came from the file, not from the writer: a sync, or another window. */
 const outside = Annotation.define<boolean>();
@@ -31,6 +38,10 @@ const whole = Annotation.define<boolean>();
 const setPending = StateEffect.define<number | null>();
 const setName = StateEffect.define<string>();
 const setQuery = StateEffect.define<string>();
+/** Show one scene alone: the place where it begins, or -1 for the whole story. */
+const setAlone = StateEffect.define<number>();
+/** The scene that is shown goes with the cursor. */
+const follow = Annotation.define<boolean>();
 /** What is said in the comments that come in with a change. */
 const bringSaid = StateEffect.define<string[]>();
 
@@ -164,6 +175,46 @@ function replace(doc: Text, from: number, to: number, insert: string, how: { typ
 	return { changes: { from: a.from, to: b.to, insert: text }, cursor: a.from + text.length - end.length + (end === last + rawTail ? last.length : sourceAt(end, lengthOf(runs(last)))) };
 }
 
+const sceneAt = (story: Story, line: number): number => {
+	const i = story.scenes.findIndex((s) => line < s.to);
+	return i < 0 ? story.scenes.length - 1 : i;
+};
+/** Where the scene that is shown alone begins, after a change. It goes along with what is undone, pasted or synced elsewhere, so that nothing changes unseen. */
+function aloneAfter(tr: Transaction, story: Story): number {
+	const was = tr.startState.field(aloneField, false) ?? -1, doc = tr.newDoc;
+	for (const e of tr.effects) if (e.is(setAlone)) return e.value;
+	if (was < 0 || !tr.docChanged) return was;
+	const line = (pos: number) => doc.lineAt(Math.min(pos, doc.length)).number - 1;
+	let i = sceneAt(story, line(tr.changes.mapPos(was, 1)));
+	if (tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
+		let there = -1, here = false;
+		tr.changes.iterChanges((_a, _b, c, d) => {
+			if (line(d) < story.front) return;
+			const x = sceneAt(story, line(c)), y = sceneAt(story, line(d));
+			if (x <= i && y >= i) here = true;
+			if (there < 0) there = x;
+		});
+		if (!here && there >= 0) i = there;
+	} else if (tr.annotation(outside) || tr.annotation(follow) || tr.isUserEvent("input.paste")) i = sceneAt(story, line(tr.newSelection.main.head));
+	return i < 0 ? -1 : doc.line(story.scenes[i].from + 1).from;
+}
+const aloneField: StateField<number> = StateField.define<number>({
+	create: () => -1,
+	update: (v, tr) => (tr.docChanged || tr.effects.some((e) => e.is(setAlone)) ? aloneAfter(tr, tr.state.field(storyField)) : v),
+});
+/** The scene shown alone, or -1. */
+function aloneIn(state: EditorState): number {
+	const pos = state.field(aloneField, false) ?? -1;
+	return pos < 0 ? -1 : sceneAt(state.field(storyField), state.doc.lineAt(pos).number - 1);
+}
+/** A place inside the scene that is shown alone: this one, or the nearest. */
+function within(doc: Text, story: Story, alone: number, pos: number, ahead: boolean): number {
+	const s = alone < 0 ? null : story.scenes[sceneAt(story, doc.lineAt(Math.min(alone, doc.length)).number - 1)];
+	if (!s) return settle(doc, pos, ahead, story.front);
+	const from = doc.line(s.from + 1).from, to = doc.line(s.to).to;
+	return Math.max(from, Math.min(to, settle(doc, Math.max(from, Math.min(to, pos)), pos <= from || (pos < to && ahead), story.front)));
+}
+
 /** Sees every change the writer makes before it happens, and every place the cursor goes. */
 const keeper = EditorState.transactionFilter.of((tr) => {
 	if (tr.annotation(outside)) return tr;
@@ -208,9 +259,12 @@ const keeper = EditorState.transactionFilter.of((tr) => {
 		}
 	}
 	if (composing || (!tr.selection && !tr.docChanged)) return tr;
-	const now = tr.newDoc, sel = tr.newSelection.main, was = tr.changes.mapPos(tr.startState.selection.main.head, 1), front = frontLines(now);
+	const now = tr.newDoc, sel = tr.newSelection.main, was = tr.changes.mapPos(tr.startState.selection.main.head, 1);
 	const ahead = sel.head >= was;
-	const head = settle(now, sel.head, ahead, front), anchor = sel.empty ? head : settle(now, sel.anchor, sel.anchor < sel.head, front);
+	const lone = (tr.startState.field(aloneField, false) ?? -1) >= 0 || tr.effects.some((e) => e.is(setAlone));
+	const story = !tr.docChanged ? tr.startState.field(storyField) : lone ? readStory(now) : null, front = story?.front ?? frontLines(now), alone = lone && story ? aloneAfter(tr, story) : -1;
+	const place = (pos: number, on: boolean) => (alone >= 0 && story ? within(now, story, alone, pos, on) : settle(now, pos, on, front));
+	const head = place(sel.head, ahead), anchor = sel.empty ? head : place(sel.anchor, sel.anchor < sel.head);
 	return head === sel.head && anchor === sel.anchor ? tr : [tr, { selection: EditorSelection.single(anchor, head), sequential: true }];
 });
 
@@ -315,15 +369,17 @@ const lineDeco = (c: string) => (lineClass[c] ??= Decoration.line({ class: c }))
 const gone = Decoration.replace({ block: true });
 
 function dress(state: EditorState): DecorationSet {
-	const { doc } = state, story = state.field(storyField), b = new RangeSetBuilder<Decoration>();
-	const start = story.front < doc.lines ? doc.line(story.front + 1).from : doc.length;
-	if (story.front) b.add(0, doc.line(story.front).to, gone);
-	if (story.title < 0) b.add(start, start, Decoration.widget({ widget: new Name(state.field(nameField)), block: true, side: -1 }));
-	else b.add(doc.line(story.title + 1).from, doc.line(story.title + 1).from, lineDeco("lm-h1"));
+	const { doc } = state, story = state.field(storyField), b = new RangeSetBuilder<Decoration>(), lone = aloneIn(state);
+	const start = story.front < doc.lines ? doc.line(story.front + 1).from : doc.length, one = story.scenes[lone];
+	if (one) one.from && b.add(0, doc.line(one.from).to, gone);
+	else if (story.front) b.add(0, doc.line(story.front).to, gone);
+	if (!one && story.title < 0) b.add(start, start, Decoration.widget({ widget: new Name(state.field(nameField)), block: true, side: -1 }));
+	else if (!one) b.add(doc.line(story.title + 1).from, doc.line(story.title + 1).from, lineDeco("lm-h1"));
 	story.scenes.forEach((s, si) => {
+		if (one && s !== one) return;
 		if (s.head >= 0) {
 			const at = doc.line(s.head + 1).from;
-			b.add(at, at, lineDeco(`lm-h2${si ? " lm-gap" : ""}${s.level === 1 ? " lm-part" : ""}${s.aside ? " lm-aside" : ""}${s.to === s.head + 1 ? " lm-last" : ""}`));
+			b.add(at, at, lineDeco(`lm-h2${si && !one ? " lm-gap" : ""}${s.level === 1 ? " lm-part" : ""}${s.aside ? " lm-aside" : ""}${s.to === s.head + 1 ? " lm-last" : ""}`));
 		}
 		let fresh = true, ni = 0;
 		for (let i = s.head >= 0 ? s.head + 1 : s.from; i < s.to; i++) {
@@ -340,11 +396,12 @@ function dress(state: EditorState): DecorationSet {
 			if (line.length) fresh = orn;
 		}
 	});
+	if (one && one.to < doc.lines) b.add(doc.line(one.to + 1).from, doc.length, gone);
 	return b.finish();
 }
 const dressField = StateField.define<DecorationSet>({
 	create: dress,
-	update: (v, tr) => (tr.docChanged || tr.effects.some((e) => e.is(setName)) ? dress(tr.state) : v),
+	update: (v, tr) => (tr.docChanged || tr.effects.some((e) => e.is(setName) || e.is(setAlone)) ? dress(tr.state) : v),
 	provide: (f) => EditorView.decorations.from(f),
 });
 
@@ -403,10 +460,10 @@ const letters = ViewPlugin.fromClass(
 
 interface Found { query: string; hits: { from: number; to: number }[]; deco: DecorationSet }
 const fold = (s: string) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/[“”]/g, '"');
-function search(doc: Text, query: string): Found {
-	const hits: Found["hits"] = [], q = fold(query), b = new RangeSetBuilder<Decoration>(), front = frontLines(doc);
+function search(state: EditorState, query: string): Found {
+	const { doc } = state, hits: Found["hits"] = [], q = fold(query), b = new RangeSetBuilder<Decoration>(), one = state.field(storyField).scenes[aloneIn(state)];
 	if (q) {
-		for (let n = front + 1; n <= doc.lines; n++) {
+		for (let n = (one ? one.from : frontLines(doc)) + 1; n <= (one ? one.to : doc.lines); n++) {
 			const line = doc.line(n);
 			if (markOf(line.text)) continue;
 			const p = partOf(line.text), shown = plainText(p.body), hay = fold(shown);
@@ -423,8 +480,8 @@ function search(doc: Text, query: string): Found {
 const foundField = StateField.define<Found>({
 	create: () => ({ query: "", hits: [], deco: Decoration.none }),
 	update(v, tr) {
-		for (const e of tr.effects) if (e.is(setQuery)) return search(tr.newDoc, e.value);
-		return tr.docChanged && v.query ? search(tr.newDoc, v.query) : v;
+		for (const e of tr.effects) if (e.is(setQuery)) return search(tr.state, e.value);
+		return v.query && (tr.docChanged || tr.effects.some((e) => e.is(setAlone))) ? search(tr.state, v.query) : v;
 	},
 	provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
@@ -485,7 +542,7 @@ function remove(view: EditorView, forward: boolean, group: boolean): boolean {
 		return cut(line.to, line.to + 1);
 	}
 	if (n - 1 <= story.front) return true;
-	if (p.head) return p.body.trim() || n - 1 === story.title ? true : cutLine(); // a scene with a name isn't undone by one key
+	if (p.head) return p.body.trim() || n - 1 === story.title || aloneIn(state) >= 0 ? true : cutLine(); // a scene with a name isn't undone by one key
 	const note = at && at[1] >= 0 ? story.scenes[at[0]].notes[at[1]] : null;
 	const above = doc.line(n - 1);
 	if (isMark(doc, n - 1) || headingOf(above.text)) {
@@ -604,7 +661,7 @@ export function nudge(view: EditorView, d: number): boolean {
 	let to: At;
 	if (d < 0) to = n > 0 ? [s, n - 1] : [s - 1, story.scenes[s - 1]?.notes.length ?? 0];
 	else to = n < story.scenes[s].notes.length - 1 ? [s, n + 2] : [s + 1, 0];
-	if (!story.scenes[to[0]]) return true;
+	if (!story.scenes[to[0]] || (to[0] !== s && aloneIn(state) >= 0)) return true;
 	const move = moveNote(story, linesOf(doc), at, to);
 	if (!move) return true;
 	const after = state.changes(toChanges(doc, move.edits)).apply(doc);
@@ -911,6 +968,8 @@ interface Shot {
 	shift: number;
 	/** Where the words end that could be commented on. */
 	sel: number | null;
+	/** Beside the heading under the mouse: the way to work on that scene alone. */
+	knife: { top: number; left: number; scene: number } | null;
 	left: number;
 	width: number;
 	narrow: boolean;
@@ -932,6 +991,8 @@ class Margins implements PluginValue {
 	private pill: HTMLElement;
 	private splitter: HTMLElement;
 	private grip: HTMLElement;
+	private knife: HTMLElement;
+	private knifeOn = 0;
 	private slot: HTMLElement;
 	private last = "";
 	private says = new Map<number, HTMLElement>();
@@ -958,6 +1019,7 @@ class Margins implements PluginValue {
 		this.grip = this.over.createDiv({ cls: "lm-grip", attr: { "aria-label": "Drag to move this note" } });
 		host.icon(this.grip, "grip-vertical");
 		this.slot = this.over.createDiv({ cls: "lm-slot" });
+		this.knife = this.button(this.over, "lm-knife", SCALPEL, "Surgery", () => this.host.surgery(this.knifeOn));
 		const sig = { signal: this.stop.signal };
 		s.addEventListener("mousemove", (e) => {
 			const y = e.clientY - s.getBoundingClientRect().top + s.scrollTop;
@@ -1002,14 +1064,14 @@ class Margins implements PluginValue {
 	}
 
 	private read(view: EditorView): Shot {
-		const { state } = view, { doc } = state, story = state.field(storyField), sc = view.scrollDOM;
+		const { state } = view, { doc } = state, story = state.field(storyField), sc = view.scrollDOM, lone = aloneIn(state);
 		const box = sc.getBoundingClientRect(), paper = view.contentDOM.getBoundingClientRect();
 		const left = paper.left - box.left + sc.scrollLeft, width = paper.width, base = view.documentTop - box.top + sc.scrollTop;
 		const narrow = left < 150;
 		const block = (line: number) => view.lineBlockAt(doc.line(line + 1).from);
 		const top = (line: number) => base + block(line).top, bottom = (line: number) => base + block(line).bottom;
 		const pad = parseFloat(getComputedStyle(view.contentDOM).getPropertyValue("--lm-pad")) || PAD;
-		const shot: Shot = { boxes: [], tabs: [], pill: null, slot: null, split: null, grip: null, says: [], beside: false, shift: 0, sel: null, left, width, narrow };
+		const shot: Shot = { boxes: [], tabs: [], pill: null, slot: null, split: null, grip: null, says: [], beside: false, shift: 0, sel: null, knife: null, left, width, narrow };
 		const a = doc.lineAt(view.viewport.from).number - 1, z = doc.lineAt(view.viewport.to).number - 1;
 		const sel = state.selection.main, cur = view.hasFocus && !this.drag ? noteAt(story, doc.lineAt(sel.head).number - 1) : null;
 		const y = this.drag ? null : this.hover?.y ?? null;
@@ -1017,8 +1079,12 @@ class Margins implements PluginValue {
 		const drops: { y: number; to: At }[] = [];
 		if (!story.scenes.length) add("s0", "lm-sheet is-top", base, base + view.contentHeight - view.documentPadding.top - view.documentPadding.bottom);
 		story.scenes.forEach((s, si) => {
-			if (s.to - 1 < a || s.from > z) return;
-			const end = bottom(Math.max(s.from, s.to - 1)), start = si ? top(s.from) + 34 : base;
+			if (s.to - 1 < a || s.from > z || (lone >= 0 && si !== lone)) return;
+			const end = bottom(Math.max(s.from, s.to - 1)), start = si && lone < 0 ? top(s.from) + 34 : base;
+			if (y !== null && lone < 0 && s.head >= a && !s.aside && y > top(s.head) + (si ? 34 : 0) && y < bottom(s.head)) {
+				const c = view.coordsAtPos(doc.line(s.head + 1).to, -1);
+				if (c) shot.knife = { top: (c.top + c.bottom) / 2 - box.top + sc.scrollTop, left: c.right - box.left + 18, scene: si };
+			}
 			add("s" + si, "lm-sheet" + (si ? "" : " is-top") + (s.aside ? " is-aside" : ""), start, end);
 			s.notes.forEach((n, ni) => {
 				const head = n.mark < 0 ? n.from : n.mark;
@@ -1055,7 +1121,8 @@ class Margins implements PluginValue {
 			});
 			if (this.drag && !s.notes.length) drops.push({ y: end - 20, to: [si, 0] });
 		});
-		this.readSays(view, shot, a, z, box);
+		const one = story.scenes[lone];
+		this.readSays(view, shot, one ? Math.max(a, one.from) : a, one ? Math.min(z, one.to - 1) : z, box);
 		if (this.drag) {
 			const at = this.drag.y - box.top + sc.scrollTop;
 			drops.sort((p, q) => Math.abs(p.y - at) - Math.abs(q.y - at));
@@ -1072,7 +1139,7 @@ class Margins implements PluginValue {
 			return c && c.top - box.top + sc.scrollTop;
 		};
 		const half = (sc.clientWidth - shot.width) / 2, room = sc.clientWidth - shot.left - shot.width;
-		if (show !== "off" && (state.field(draftField) || [...said.values()].some((t) => !t.done || show === "all"))) shot.shift = Math.max(0, Math.min(262 - half, half - 150));
+		if (!this.host.mini && show !== "off" && (state.field(draftField) || [...said.values()].some((t) => !t.done || show === "all"))) shot.shift = Math.max(0, Math.min(262 - half, half - 150));
 		shot.beside = room >= 210;
 		if (!sel.empty && view.hasFocus && !this.drag) {
 			const c = view.coordsAtPos(sel.head, sel.head > sel.anchor ? -1 : 1);
@@ -1140,6 +1207,7 @@ class Margins implements PluginValue {
 			if (el && this.editing?.el === el) continue;
 			if (!el) {
 				el = this.over.createDiv({ cls: "lm-tab" });
+				el.dataset.tab = t.key;
 				this.tabs.set(t.key, el);
 				const me = el;
 				el.addEventListener("click", () => this.edit(me));
@@ -1227,6 +1295,12 @@ class Margins implements PluginValue {
 			el.toggleClass("is-in", inside);
 			el.style.top = px(y);
 			el.style.left = px(inside ? right - 46 : right + 22);
+		}
+		this.knife.toggleClass("is-on", !!shot.knife);
+		if (shot.knife) {
+			this.knifeOn = shot.knife.scene;
+			this.knife.style.top = px(shot.knife.top);
+			this.knife.style.left = px(shot.knife.left);
 		}
 		this.writeSays(shot, px, right);
 		this.grip.toggleClass("is-on", !!shot.grip);
@@ -1504,6 +1578,8 @@ export class LoomPage {
 	private eol = "\n";
 	/** The file as it was read: as long as nobody writes, that is what it stays, to the last sign. */
 	private read = { doc: Text.empty, raw: "" };
+	/** What stands over the page at its top and foot, where the cursor shouldn't go. */
+	room = { top: 96, bottom: 140 };
 
 	constructor(parent: HTMLElement, private host: PageHost, private spell: boolean) {
 		this.margins = ViewPlugin.define((v) => new Margins(v, host));
@@ -1512,14 +1588,21 @@ export class LoomPage {
 	private fresh(text: string, name: string): EditorState {
 		const { host } = this;
 		const extensions: Extension[] = [
-			keeper, pending, storyField, saidField, litField, draftField, nameField.init(() => name), dressField, foundField, letters, keys, clipboard,
+			keeper, pending, storyField, aloneField, saidField, litField, draftField, nameField.init(() => name), dressField, foundField, letters, keys, clipboard,
 			history({ newGroupDelay: 400 }),
 			keymap.of([...historyKeymap, ...standardKeymap]),
 			this.margins,
 			EditorView.lineWrapping,
 			EditorView.contentAttributes.of({ spellcheck: String(this.spell), autocorrect: "on", autocapitalize: "on" }),
-			EditorView.scrollMargins.of(() => ({ top: 96, bottom: 140 })),
+			EditorView.scrollMargins.of(() => this.room),
 			EditorView.updateListener.of((u) => {
+				const lone = u.state.field(aloneField);
+				if (lone >= 0 && (u.docChanged || u.selectionSet)) {
+					// (what is undone or comes from outside isn't seen by the keeper)
+					const sel = u.state.selection.main, story = u.state.field(storyField), head = within(u.state.doc, story, lone, sel.head, true), anchor = sel.empty ? head : within(u.state.doc, story, lone, sel.anchor, true);
+					const s = story.scenes[aloneIn(u.state)], { doc } = u.state, a = doc.line(s.from + 1).from, b = doc.line(s.to).to;
+					if (Math.min(sel.from, sel.to) < a || sel.to > b) u.view.dispatch({ selection: EditorSelection.single(anchor, head), scrollIntoView: true });
+				}
 				if (u.docChanged && !u.transactions.every((t) => !t.docChanged || t.annotation(outside))) host.edited();
 				if (u.docChanged || u.selectionSet || u.focusChanged) host.moved();
 			}),
@@ -1592,8 +1675,8 @@ export class LoomPage {
 	redo(): boolean {
 		return redo(this.view);
 	}
-	do(move: Move | null, focus = true): boolean {
-		return apply(this.view, move, undefined, focus);
+	do(move: Move | null, focus = true, cursor?: { was: number }): boolean {
+		return apply(this.view, move, cursor, focus);
 	}
 	change(edits: LineEdit[]): boolean {
 		return change(this.view, edits);
@@ -1617,6 +1700,47 @@ export class LoomPage {
 		const far = view.lineBlockAt(head).bottom - view.lineBlockAt(top).top > view.scrollDOM.clientHeight * 0.55;
 		view.dispatch({ effects: EditorView.scrollIntoView(far ? head : top, { y: "start", yMargin: down }) });
 		view.focus();
+	}
+	/** The scene shown alone, or -1. */
+	get alone(): number {
+		return aloneIn(this.view.state);
+	}
+	/** Show a scene alone, or with -1 the whole story, with a place in it at a height on the screen. */
+	only(scene: number, pos: number, down: number): void {
+		const { doc, story, view } = this, s = story.scenes[scene], { head } = view.state.selection.main, line = doc.lineAt(head).number - 1;
+		const n = s?.notes[0], away = !!s && (line < s.from || line >= s.to);
+		const effects: StateEffect<unknown>[] = [setAlone.of(s ? doc.line(s.from + 1).from : -1), EditorView.scrollIntoView(pos, { y: "start", yMargin: down })];
+		view.dispatch({ effects, ...(away ? { selection: { anchor: doc.line((n && n.from < n.to ? n.from : s.from) + 1).from } } : {}) });
+	}
+	/** A place in sight, and how far down it is: the cursor's, or else one near the middle. */
+	sight(): { pos: number; down: number } {
+		const { view } = this, box = view.scrollDOM.getBoundingClientRect(), paper = view.contentDOM.getBoundingClientRect(), { head } = view.state.selection.main;
+		const c = view.coordsAtPos(head);
+		if (c && c.top > box.top + this.room.top && c.bottom < box.bottom - this.room.bottom) return { pos: head, down: c.top - box.top };
+		const pos = view.posAtCoords({ x: paper.left + paper.width / 2, y: box.top + box.height * 0.45 }, false), d = view.coordsAtPos(pos);
+		return { pos, down: d ? d.top - box.top : 200 };
+	}
+	/** Whether the heading of a scene has gone from sight over the top. */
+	headOut(scene: number, top: number): boolean {
+		const s = this.story.scenes[scene], { view } = this;
+		if (!s || s.head < 0) return true;
+		return view.documentTop + view.lineBlockAt(this.doc.line(s.head + 1).from).bottom - view.scrollDOM.getBoundingClientRect().top < top + 12;
+	}
+	/** Put the cursor at the start of a note, and roll the page there. */
+	glide(line: number, down: number, calm: boolean): void {
+		const { view, doc } = this, sc = view.scrollDOM, l = doc.line(Math.min(doc.lines, line + 1)), pos = settle(doc, l.from, true);
+		const top = view.lineBlockAt(pos).top + view.documentTop - sc.getBoundingClientRect().top + sc.scrollTop - down;
+		if (calm || Math.abs(top - sc.scrollTop) > 2.5 * sc.clientHeight) return this.goTo(line, true, down);
+		view.dispatch({ selection: { anchor: pos } });
+		view.contentDOM.focus({ preventScroll: true });
+		sc.scrollTo({ top, behavior: "smooth" });
+	}
+	/** How far into its note the cursor is, from 0 to 1. */
+	get into(): number {
+		const { at, doc } = this, n = at && this.story.scenes[at[0]].notes[at[1]];
+		if (!n || n.from >= n.to) return 0;
+		const a = doc.line(n.from + 1).from, b = doc.line(n.to).to;
+		return b > a ? Math.max(0, Math.min(1, (this.view.state.selection.main.head - a) / (b - a))) : 0;
 	}
 	find(query: string): number {
 		this.view.dispatch({ effects: setQuery.of(query) });
@@ -1693,7 +1817,7 @@ export class LoomPage {
 		if (!a && n && n.from === line.number - 1 && n.mark >= 0) edits.push({ at: n.mark, del: 0, ins: ["## "] });
 		else edits.push({ at: line.number - 1, del: 1, ins: a ? [a, "## ", b] : ["## ", b] });
 		const changes = state.changes(toChanges(state.doc, edits)), at = edits[0].at + (a ? 1 : 0);
-		this.view.dispatch({ changes, selection: { anchor: changes.apply(state.doc).line(at + 1).to }, annotations: [whole.of(true), isolateHistory.of("full")], userEvent: "loom", scrollIntoView: true });
+		this.view.dispatch({ changes, selection: { anchor: changes.apply(state.doc).line(at + 1).to }, annotations: [whole.of(true), follow.of(true), isolateHistory.of("full")], userEvent: "loom", scrollIntoView: true });
 		this.view.focus();
 	}
 	destroy(): void {
@@ -1702,4 +1826,4 @@ export class LoomPage {
 }
 
 /** For the tests: what can be tried without a window. */
-export const parts = { setup: [keeper, pending, storyField, saidField, litField, draftField], pending, bringIn, partOf, settle, skipRight, remove, enter, toggle, step, copyOut, difference };
+export const parts = { setAlone, aloneIn, setup: [keeper, pending, storyField, aloneField, saidField, litField, draftField], pending, bringIn, partOf, settle, skipRight, remove, enter, toggle, step, copyOut, difference };

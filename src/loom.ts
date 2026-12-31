@@ -1,7 +1,7 @@
 // A Loom: a story in one note, written on a page and rearranged as cards. The page is loompage.ts, the way the story is
 // kept is loommodel.ts; this is what stands around them: the bar, the cards of Titles and Peek, the timeline, the options.
-import { At, CommentsShown, LoomPage, Spot, nameOf } from "./loompage";
-import { LOOM_COLORS, LineEdit, LoomNote, Move, addNote, addScene, countWords, cutAtHeadings, cutAtParagraphs, joinNote, joinScene, linesOf, moveNote, moveScene, removeNote, renameScene, setAside, setTitle } from "./loommodel";
+import { At, CommentsShown, LoomPage, SCALPEL, Spot, nameOf } from "./loompage";
+import { LOOM_COLORS, LineEdit, LoomNote, LoomScene, Move, addNote, addScene, countWords, cutAtHeadings, cutAtParagraphs, isOrnament, joinNote, joinScene, linesOf, moveNote, moveScene, removeNote, renameScene, setAside, setTitle } from "./loommodel";
 import { escapeText, plainText } from "./loominline";
 
 export type LoomMode = "titles" | "peek" | "full";
@@ -47,6 +47,15 @@ export interface LoomHost {
 
 const reduced = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 const MODES: [LoomMode, string][] = [["full", "Full"], ["peek", "Peek"], ["titles", "Titles"]];
+const WIDE = 900; // below this there is no room for cards beside a scene
+/** The first or the last sentence of a paragraph, and of a very long one the part that is nearest. */
+export function sentence(text: string, last: boolean): string {
+	const cut = (Intl as unknown as { Segmenter?: new (l: undefined, o: { granularity: "sentence" }) => { segment(s: string): Iterable<{ segment: string }> } }).Segmenter;
+	const all = (cut ? Array.from(new cut(undefined, { granularity: "sentence" }).segment(text.trim()), (s) => s.segment.trim()) : [text.trim()]).filter(Boolean);
+	const s = (last ? all[all.length - 1] : all[0]) ?? "", most = 210;
+	if (s.length <= most) return s;
+	return last ? "…" + s.slice(-most).replace(/^\S*\s/, "") : s.slice(0, most).replace(/\s\S*$/, "") + "…";
+}
 const many = (n: number, one: string) => `${n.toLocaleString("en")} ${one}${n === 1 ? "" : "s"}`;
 
 export class Loom {
@@ -63,6 +72,14 @@ export class Loom {
 	private title!: HTMLElement;
 	private undoBtn!: HTMLButtonElement;
 	private fullBtn!: HTMLButtonElement;
+	private tools!: HTMLElement;
+	private wholeBtn!: HTMLButtonElement;
+	/** Surgery: the scene shown alone, its notes as small cards, and the sentences that stand before and after it. */
+	private lone = -1;
+	private back: LoomMode = "full";
+	private mini: HTMLElement;
+	private edges: HTMLElement[];
+	private past = false;
 	private segs = new Map<LoomMode, HTMLElement>();
 	private pop: { el: HTMLElement; close(): void } | null = null;
 	private stop = new AbortController();
@@ -77,10 +94,16 @@ export class Loom {
 	constructor(parent: HTMLElement, private host: LoomHost) {
 		this.name = host.name;
 		this.root = parent.createDiv({ cls: "lm-root yd-scope" });
-		const pageEl = (this.pageEl = this.root.createDiv({ cls: "lm-page" }));
+		const me = this, pageEl = (this.pageEl = this.root.createDiv({ cls: "lm-page" }));
 		this.cards = this.root.createDiv({ cls: "lm-cards" });
 		this.bar = this.root.createDiv({ cls: "lm-bar" });
 		this.line = this.root.createDiv({ cls: "lm-line-of-scenes" });
+		this.mini = this.root.createDiv({ cls: "lm-mini" });
+		this.edges = [-1, 1].map((d) => {
+			const b = this.root.createEl("button", { cls: "lm-edge " + (d < 0 ? "is-before" : "is-after") });
+			b.addEventListener("click", () => this.surgery(this.lone + d));
+			return b as HTMLElement;
+		});
 		this.findBar = this.root.createDiv({ cls: "lm-find" });
 		this.drawBar();
 		this.drawFind();
@@ -92,6 +115,10 @@ export class Loom {
 				icon: (el, n) => host.icon(el, n),
 				say: (t, undo) => host.say(t, undo ? () => this.undo() : undefined),
 				comments: () => host.look.comments,
+				get mini() {
+					return me.hasMini;
+				},
+				surgery: (si) => this.surgery(si),
 				menu: (e, at, where) => this.noteMenu(e, at, where === "text"),
 			},
 			host.spellcheck,
@@ -123,6 +150,8 @@ export class Loom {
 	}
 
 	open(text: string): void {
+		this.arrive?.();
+		if (this.lone >= 0) this.whole();
 		this.page.open(text, this.name);
 		this.drawn = "";
 		this.setMode(this.host.mode);
@@ -190,7 +219,7 @@ export class Loom {
 		const left = this.bar.createDiv({ cls: "lm-name" });
 		this.title = left.createEl("b");
 		this.count = left.createEl("small");
-		const right = this.bar.createDiv({ cls: "lm-tools" });
+		const right = (this.tools = this.bar.createDiv({ cls: "lm-tools" }));
 		const seg = right.createDiv({ cls: "lm-seg is-modes" });
 		for (const [id, text] of MODES) {
 			const b = seg.createEl("button", { text });
@@ -205,7 +234,9 @@ export class Loom {
 			this.host.setChromeHidden(!this.host.chromeHidden);
 			this.syncFull();
 		});
-		this.button(right, "share", "Export to Word", () => this.host.exportWord(), "Export to Word");
+		this.button(right, "share", "Export to Word", () => this.host.exportWord(), "Export to Word").addClass("is-export");
+		this.wholeBtn = this.button(right, "arrow-left", "Back to the whole story (Esc)", () => this.leaveSurgery(), "Whole story");
+		this.wholeBtn.addClass("is-whole");
 	}
 	syncFull(): void {
 		const on = this.host.chromeHidden, i = this.fullBtn.querySelector<HTMLElement>(".lm-ic");
@@ -217,14 +248,18 @@ export class Loom {
 	}
 	lift(): void {
 		this.root.style.setProperty("--lm-lift", this.host.lift() + "px");
+		this.layout();
 	}
 	private restyle(): void {
-		this.root.toggleClass("is-tight", this.root.clientWidth < 900);
+		this.root.toggleClass("is-tight", this.root.clientWidth < WIDE);
+		this.pageEl.toggleClass("has-mini", this.hasMini);
+		this.root.toggleClass("has-mini", this.hasMini);
 		this.root.toggleClass("is-small", this.root.clientWidth < 620);
 	}
 	private scrolled(): void {
-		const top = this.mode === "full" && this.page?.view.scrollDOM.scrollTop < 330 && this.root.hasClass("has-picture");
+		const top = this.lone < 0 && this.mode === "full" && this.page?.view.scrollDOM.scrollTop < 330 && this.root.hasClass("has-picture");
 		this.bar.toggleClass("on-picture", !!top);
+		if (this.lone >= 0 && this.past !== this.page.headOut(this.lone, this.page.room.top)) this.head();
 	}
 	undo(): void {
 		this.page.undo();
@@ -239,6 +274,13 @@ export class Loom {
 			return;
 		}
 		if ((e.target as HTMLElement).closest("input, [contenteditable=plaintext-only]")) return;
+		if (e.key === "Escape" && this.lone >= 0 && !e.isComposing) {
+			e.preventDefault();
+			e.stopPropagation();
+			if (this.findBar.hasClass("is-on")) this.toggleFind(false);
+			else this.leaveSurgery();
+			return;
+		}
 		if (mod && k === "f") {
 			e.preventDefault();
 			e.stopPropagation();
@@ -259,12 +301,14 @@ export class Loom {
 		const was = this.mode;
 		this.page.finish();
 		this.arrive?.();
+		if (this.lone >= 0 && mode === "full") return void this.leaveSurgery();
 		if (was === mode && this.root.dataset.mode === mode) return void (to && mode === "full" && this.page.show(to, 200));
 		const from = this.root.dataset.mode ? this.spots() : new Map<string, Spot>(), r = this.root.getBoundingClientRect();
 		const sheets = this.root.dataset.mode ? this.sheets() : from;
 		const at = to ?? this.looked(from, r), spot = at && from.get(at.join("."));
 		const y = Math.max(104, Math.min(r.height - 300, spot ? spot.y - r.top : r.height * 0.3));
-		const old = was === "full" ? this.pageEl : this.cards;
+		const old = was === "full" ? this.pageEl : this.cards, edges = this.lone >= 0 ? this.stills(this.edges) : null;
+		if (this.lone >= 0) this.whole(true);
 		// (the cards shown now stay until the change is over; beside the page there are only empty ones)
 		if (was === "full") this.cards.remove();
 		this.cards = createDiv({ cls: "lm-cards" });
@@ -287,14 +331,343 @@ export class Loom {
 			const card = at && this.cardAt(at);
 			if (card) this.cards.scrollTop += card.getBoundingClientRect().top - r.top - y;
 		}
-		if (from.size) this.travel(from, sheets, old, now);
+		if (from.size) this.travel(from, sheets, old, now, edges);
 		else this.leave(old);
 		this.remember();
+	}
+
+	// --- surgery: one scene alone ---
+
+	/** The scene that is shown alone, or -1. */
+	get inSurgery(): number {
+		return this.lone;
+	}
+	private get hasMini(): boolean {
+		return this.lone >= 0 && this.root.clientWidth >= WIDE;
+	}
+	/** Work on the scene with the cursor alone, or go back to the whole story. */
+	toggleSurgery(): void {
+		if (this.lone >= 0) return this.leaveSurgery();
+		const { at, story } = this.page, first = story.scenes.findIndex((s) => !s.aside);
+		this.surgery(at && !story.scenes[at[0]].aside ? at[0] : first);
+	}
+	/** Everything but one scene goes out of sight. */
+	surgery(si: number): void {
+		const { page } = this, s = page.story.scenes[si];
+		if (!s || s.aside || si === this.lone) return;
+		page.finish();
+		this.arrive?.();
+		this.pop?.close();
+		if (this.findBar.hasClass("is-on")) this.toggleFind(false);
+		const r = this.root.getBoundingClientRect(), was = this.lone, cards = this.mode !== "full", moving = !reduced?.matches;
+		const sheet = cards || was >= 0 ? undefined : this.sheets().get(String(si)), old = this.cards;
+		// (a scene that isn't in sight comes from where it stands in the story)
+		const from = was >= 0 ? was : page.at?.[0] ?? 0, late = !sheet, dir = Math.sign(si - from) || 1;
+		const spots = was >= 0 ? new Map<string, Spot>() : cards ? this.spots() : this.tabs();
+		const layer = this.root.createDiv({ cls: "lm-ghosts" });
+		this.root.prepend(layer);
+		const ghosts: [HTMLElement, number][] = [];
+		let mid: HTMLElement | null = null;
+		if (moving && !cards) {
+			if (sheet) {
+				const top = sheet.y - r.top, foot = top + sheet.h;
+				if (top > 60) ghosts.push([this.still(layer, 0, top - 17), -1]);
+				if (foot < r.height - 60) ghosts.push([this.still(layer, foot + 17, r.height), 1]);
+				mid = this.still(layer, Math.max(0, top - 17), Math.min(r.height, foot + 17));
+			} else ghosts.push([this.still(layer, 0, r.height), -dir]);
+			if (was < 0) for (const g of this.stills([this.line])) layer.append(g), ghosts.push([g, 1]);
+		}
+		// where to begin: at its heading if that is in sight, and otherwise at the words that are looked at
+		const seen = sheet && sheet.y - r.top < 40 ? page.sight() : null;
+		if (was < 0) this.back = this.mode;
+		if (cards) {
+			old.addClass("is-leaving");
+			this.cards = createDiv({ cls: "lm-cards" });
+			this.root.insertBefore(this.cards, this.bar);
+			this.mode = this.root.dataset.mode = "full";
+		}
+		this.lone = si;
+		this.past = false;
+		this.root.addClass("is-surgery");
+		this.pageEl.addClass("is-alone");
+		this.restyle();
+		page.only(si, seen?.pos ?? page.doc.line(s.from + 1).from, seen?.down ?? 9999);
+		this.drawn = "";
+		this.draw();
+		this.layout();
+		this.scrolled();
+		page.view.focus();
+		if (!moving) {
+			layer.remove();
+			return this.leave(old);
+		}
+		this.mini.addClass("is-moving");
+		this.pageEl.addClass("is-coming");
+		const high = r.height;
+		this.stage(layer, () => {
+			mid?.remove();
+			this.pageEl.removeClass("is-coming");
+			const out: [Element, Keyframe[], KeyframeAnimationOptions][] = [], IN = "cubic-bezier(.16,1,.3,1)", OUT = "cubic-bezier(.4,.1,.8,.6)";
+			for (const [g, d] of ghosts) out.push([g, [{ transform: "none", opacity: 1 }, { transform: `translateY(${d * high * 0.75}px)`, opacity: 0.4 }], { duration: 280, easing: OUT, fill: "both" }]);
+			if (cards)
+				old.querySelectorAll<HTMLElement>("[data-scene], .lm-new").forEach((row) => {
+					const b = row.getBoundingClientRect(), d = row.dataset.scene === undefined ? 1 : Math.sign(+row.dataset.scene - si);
+					if (b.bottom < r.top || b.top > r.bottom) return row.addClass("is-gone");
+					if (!d) row.querySelectorAll("[data-at]").forEach((c) => c.addClass("is-gone"));
+					out.push([row, [{ transform: "none", opacity: 1 }, { transform: `translateY(${d * high * 0.75}px)`, opacity: d ? 0.5 : 0 }], { duration: d ? 280 : 140, easing: OUT, fill: "both" }]);
+				});
+			const now = this.sheets().get(String(si)), by = late ? [0, was >= 0 ? dir * high * 0.7 : 60] : [sheet.x - (now?.x ?? sheet.x), sheet.y - (now?.y ?? sheet.y)];
+			out.push([this.pageEl, [{ transform: `translate(${by[0]}px,${by[1]}px)`, opacity: late ? 0 : 1 }, { transform: "none", opacity: 1 }], { duration: 480, delay: late ? 140 : 90, easing: IN, fill: "both" }]);
+			this.edges.forEach((e, i) => out.push([e, [{ transform: `translateY(${i ? 110 : -170}px)` }, { transform: "none" }], { duration: 460, delay: 210, easing: IN, fill: "both" }]));
+			this.minis().forEach((m, i) => {
+				const a = spots.get(m.dataset.at!), b = m.getBoundingClientRect();
+				let start: Keyframe = { transform: "translateX(-40px)", opacity: 0 };
+				if (a && a.y < r.bottom && a.y + a.h > r.top) start = cards ? { transform: `translate(${a.x - b.left}px,${a.y - b.top}px) scale(${a.w / b.width},${a.h / b.height})`, opacity: 1 } : { transform: `translate(${a.x + a.w - b.right}px,${a.y - b.top}px)`, opacity: 0.6 };
+				out.push([m, [start, { transform: "none", opacity: 1 }], { duration: 480, delay: (cards ? 0 : 80) + Math.min(i, 14) * 20, easing: IN, fill: "both" }]);
+			});
+			if (was < 0) out.push([this.wholeBtn, [{ opacity: 0, transform: "scale(.94)" }, { opacity: 1, transform: "none" }], { duration: 260, delay: 200, easing: IN, fill: "both" }]);
+			out.push([this.bar.firstElementChild!, [{ opacity: 0 }, { opacity: 1 }], { duration: 240, delay: 120, fill: "both" }]);
+			return out;
+		}, () => {
+			this.mini.removeClass("is-moving");
+			this.pageEl.removeClass("is-coming");
+			this.leave(old);
+			page.view.requestMeasure();
+		});
+	}
+	/** The others come back, and what was looked at stays where it is. */
+	leaveSurgery(): void {
+		const { page } = this, si = this.lone;
+		if (si < 0) return;
+		if (this.back !== "full") return this.setMode(this.back);
+		page.finish();
+		this.arrive?.();
+		this.pop?.close();
+		if (this.findBar.hasClass("is-on")) this.toggleFind(false);
+		const r = this.root.getBoundingClientRect(), was = this.sheets().get(String(si)), { pos, down } = page.sight(), moving = !reduced?.matches;
+		const layer = this.root.createDiv({ cls: "lm-ghosts" });
+		this.root.prepend(layer);
+		const mid = moving ? this.still(layer, 0, r.height) : null;
+		const old = moving ? this.stills([...this.edges, ...(this.hasMini ? this.minis() : [])]) : [];
+		old.forEach((g) => layer.append(g));
+		this.whole();
+		page.only(-1, pos, down);
+		this.changed();
+		this.draw();
+		this.scrolled();
+		page.view.focus();
+		if (!moving) return layer.remove();
+		this.pageEl.addClass("is-coming");
+		this.line.addClass("is-coming");
+		this.stage(layer, () => {
+			const out: [Element, Keyframe[], KeyframeAnimationOptions][] = [], IN = "cubic-bezier(.16,1,.3,1)", now = this.sheets().get(String(si));
+			mid?.remove();
+			this.pageEl.removeClass("is-coming");
+			this.line.removeClass("is-coming");
+			for (const g of old) out.push([g, [{ transform: "none", opacity: 1 }, { transform: g.hasClass("lm-edge") ? `translateY(${g.hasClass("is-after") ? 120 : -170}px)` : "translateX(-50px)", opacity: 0 }], { duration: 200, easing: "ease-in", fill: "both" }]);
+			if (now && was) {
+				const top = now.y - r.top - 17, foot = now.y + now.h - r.top + 17;
+				if (top > 0) out.push([this.still(layer, 0, top), [{ transform: `translateY(${-r.height * 0.6}px)`, opacity: 0.4 }, { transform: "none", opacity: 1 }], { duration: 500, easing: IN, fill: "both" }]);
+				if (foot < r.height) out.push([this.still(layer, foot, r.height), [{ transform: `translateY(${r.height * 0.6}px)`, opacity: 0.4 }, { transform: "none", opacity: 1 }], { duration: 500, easing: IN, fill: "both" }]);
+				this.pageEl.style.clipPath = `inset(${Math.max(0, top)}px 0 ${Math.max(0, r.height - foot)}px 0)`;
+				out.push([this.pageEl, [{ transform: `translate(${was.x - now.x}px,${was.y - now.y}px)` }, { transform: "none" }], { duration: 460, easing: IN, fill: "both" }]);
+			}
+			this.pageEl.querySelectorAll(".lm-tab").forEach((t) => out.push([t, [{ opacity: 0, transform: "translateX(-24px)" }, { opacity: 1, transform: "none" }], { duration: 340, delay: 90, easing: IN, fill: "both" }]));
+			out.push([this.line, [{ transform: "translateY(110px)" }, { transform: "none" }], { duration: 460, delay: 50, easing: IN, fill: "both" }]);
+			out.push([this.bar.firstElementChild!, [{ opacity: 0 }, { opacity: 1 }], { duration: 240, delay: 80, fill: "both" }]);
+			return out;
+		}, () => {
+			this.pageEl.style.clipPath = "";
+			this.pageEl.removeClass("is-coming");
+			this.line.removeClass("is-coming");
+			page.view.requestMeasure();
+		});
+	}
+	/** The bar and the margins are those of the whole story again; the page follows at once, or when it is out of sight. */
+	private whole(later = false): void {
+		this.lone = -1;
+		this.root.removeClass("is-surgery");
+		this.mini.empty();
+		this.page.room = { top: 96, bottom: 140 };
+		if (!later) this.pageEl.removeClass("is-alone");
+		else this.root.removeClass("has-mini");
+		if (!later) this.restyle();
+	}
+	/** Moves things once the page knows where its lines are, and then puts everything where it ends. */
+	private stage(layer: HTMLElement, plan: () => [Element, Keyframe[], KeyframeAnimationOptions][], done: () => void): void {
+		const running: Animation[] = [];
+		let frame = 0, over = false;
+		const arrive = (this.arrive = () => {
+			if (over) return;
+			over = true;
+			this.arrive = null;
+			cancelAnimationFrame(frame);
+			running.forEach((a) => a.cancel());
+			layer.remove();
+			done();
+		});
+		frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => {
+			for (const [el, frames, how] of plan()) running.push(el.animate(frames, how));
+			Promise.all(running.map((a) => a.finished)).then(arrive, () => undefined);
+		})));
+	}
+	/** A picture of the page as it is, from one height to another. */
+	private still(layer: HTMLElement, from: number, to: number): HTMLElement {
+		const g = this.pageEl.cloneNode(true) as HTMLElement, high = this.root.clientHeight, st = getComputedStyle(this.root);
+		g.removeClass("is-coming");
+		g.addClass("is-still");
+		g.querySelectorAll("[contenteditable]").forEach((e) => e.removeAttribute("contenteditable"));
+		for (const v of ["--lm-top", "--lm-bot"]) g.style.setProperty(v, st.getPropertyValue(v));
+		g.style.clipPath = `inset(${Math.max(0, from)}px 0 ${Math.max(0, high - to)}px 0)`;
+		layer.append(g);
+		g.querySelector(".cm-scroller")!.scrollTop = this.page.view.scrollDOM.scrollTop;
+		return g;
+	}
+	private stills(els: Iterable<HTMLElement>): HTMLElement[] {
+		const r = this.root.getBoundingClientRect(), out: HTMLElement[] = [];
+		for (const el of els) {
+			const b = el.getBoundingClientRect();
+			if (!b.width || b.bottom < r.top || b.top > r.bottom) continue;
+			const g = el.cloneNode(true) as HTMLElement;
+			g.style.cssText = `position:absolute;left:${b.left - r.left}px;top:${b.top - r.top}px;right:auto;bottom:auto;width:${b.width}px;height:${b.height}px;max-height:none`;
+			out.push(g);
+		}
+		return out;
+	}
+	private minis(): HTMLElement[] {
+		return Array.from(this.mini.querySelectorAll<HTMLElement>(".lm-m"));
+	}
+	/** Where the titles in the margin are. */
+	private tabs(): Map<string, Spot> {
+		const out = new Map<string, Spot>();
+		this.pageEl.querySelectorAll<HTMLElement>(".lm-tab[data-tab]").forEach((t) => {
+			const b = t.getBoundingClientRect();
+			out.set(t.dataset.tab!, { x: b.left, y: b.top, w: b.width, h: b.height });
+		});
+		return out;
+	}
+	private sceneName(s: LoomScene): string {
+		return plainText(s.name) || (s.head < 0 ? "Opening" : "Untitled scene");
+	}
+	/** The last or the first sentence of a scene. */
+	private sentenceOf(s: LoomScene, last: boolean): string {
+		const { doc } = this.page, lines = s.notes.flatMap((n) => Array.from({ length: n.to - n.from }, (_, i) => n.from + i));
+		if (last) lines.reverse();
+		for (const i of lines) {
+			const t = plainText(doc.line(i + 1).text);
+			if (/\S/.test(t) && !isOrnament(t)) return sentence(t, last);
+		}
+		return "";
+	}
+	/** What stands around a scene that is alone. */
+	private drawSurgery(words: number[][]): void {
+		const { story } = this.page, si = this.lone, s = story.scenes[si];
+		this.head();
+		this.edges.forEach((el, i) => {
+			const o = story.scenes[si + (i ? 1 : -1)], on = !!o && !o.aside, text = on ? this.sentenceOf(o, !i) : "", sig = on + "|" + (on ? this.sceneName(o) : "") + "|" + text;
+			if (el.dataset.sig === sig) return;
+			el.dataset.sig = sig;
+			el.empty();
+			el.toggleClass("is-none", !on);
+			if (!on) return;
+			el.setAttribute("aria-label", "Move on to " + this.sceneName(o));
+			const name = el.createEl("em");
+			name.createSpan({ text: this.sceneName(o) });
+			this.host.icon(name.createSpan({ cls: "lm-ic" }), i ? "chevron-down" : "chevron-up");
+			if (text) el.createSpan({ cls: "lm-edge-text", text });
+		});
+		// (a title is being written)
+		if (this.mini.querySelector(".is-editing")) return;
+		const { doc } = this.page, { length } = this.host.look, longest = Math.max(1, ...words[si]), top = this.mini.scrollTop;
+		this.mini.empty();
+		s.notes.forEach((n, ni) => {
+			const name = nameOf(doc, n), card = this.mini.createDiv({ cls: "lm-m" + (name.own ? "" : " is-untitled") });
+			card.dataset.at = si + "." + ni;
+			if (n.color) card.dataset.color = n.color;
+			const begins = /^.{0,22}(?=\s)/.exec(name.text)?.[0];
+			card.createEl("b", { text: name.own || name.text.length < 26 || !begins ? name.text : begins.replace(/[\s,;:.…]+$/, "") + "…" });
+			if (length === "line") card.createEl("u").createEl("i").parentElement!.style.width = `max(9px, ${((165 * words[si][ni]) / longest).toFixed(1)}px)`;
+			else if (length === "words") card.createEl("small", { text: String(words[si][ni]) });
+			this.badge(card, n);
+			this.wireMini(card, [si, ni]);
+		});
+		this.mini.scrollTop = top;
+		this.layout();
+		this.mark();
+	}
+	/** In the bar: how long the scene is, and its name once the heading is out of sight. */
+	private head(): void {
+		const s = this.page.story.scenes[this.lone], words = this.counted?.words[this.lone] ?? [];
+		if (!s) return;
+		this.past = this.page.headOut(this.lone, this.page.room.top);
+		this.title.setText(this.past ? this.sceneName(s) : "");
+		this.count.setText(many(words.reduce((a, b) => a + b, 0), "word"));
+	}
+	/** The page goes between the two sentences, and the cards beside it. */
+	private layout(): void {
+		if (this.lone < 0 || !this.page) return;
+		const st = this.root.style, r = this.root.getBoundingClientRect(), left = this.page.view.contentDOM.offsetLeft, width = this.page.view.contentDOM.offsetWidth, lift = this.host.lift();
+		st.setProperty("--paper-x", left + "px");
+		st.setProperty("--paper-w", width + "px");
+		const low = r.width - left - width < this.tools.offsetWidth + 22;
+		this.root.toggleClass("is-low", low);
+		const [a, b] = this.edges, top = a.hasClass("is-none") ? 92 : a.offsetHeight + (low ? 66 : 0) + 26, bot = b.hasClass("is-none") ? lift : b.offsetHeight + lift;
+		if (this.page.room.top === top + 14 && this.page.room.bottom === bot + 50) return;
+		st.setProperty("--lm-top", top + "px");
+		st.setProperty("--lm-bot", bot + "px");
+		this.page.room = { top: top + 14, bottom: bot + 50 };
+		this.page.view.requestMeasure();
+	}
+	private wireMini(card: HTMLElement, at: At): void {
+		card.addEventListener("contextmenu", (e) => {
+			e.preventDefault();
+			this.noteMenu(e, at, false);
+		});
+		card.addEventListener("pointerdown", (e) => {
+			if (e.button || (e.target as HTMLElement).isContentEditable) return;
+			e.preventDefault(); // the cursor stays in the text
+			let to = -1;
+			const slot = createDiv({ cls: "lm-slot" });
+			this.hold(e, card, {
+				start: () => card.addClass("is-held"),
+				move: (_x, y) => {
+					let far = Infinity;
+					const all = this.minis();
+					all.forEach((m, i) => {
+						const b = m.getBoundingClientRect();
+						for (const [yy, t] of [[b.top - 4, i], [b.bottom + 4, i + 1]] as const) {
+							if (Math.abs(yy - y) >= far) continue;
+							far = Math.abs(yy - y);
+							to = t;
+							m.append(slot);
+							slot.toggleClass("is-below", t > i);
+						}
+					});
+				},
+				drop: () => {
+					if (to >= 0 && this.do(moveNote(this.page.story, linesOf(this.page.doc), at, [at[0], to]))) this.seek(this.page.at);
+				},
+				end: () => {
+					slot.remove();
+					card.removeClass("is-held");
+				},
+				click: () => this.seek(at),
+			}, this.mini, 40);
+		});
+	}
+	private seek(at: At | null): void {
+		const n = at && this.page.story.scenes[at[0]]?.notes[at[1]];
+		if (n) this.page.glide(n.from < n.to ? n.from : Math.max(0, n.mark), this.page.room.top + 46, !!reduced?.matches);
 	}
 	/** Stands while one view turns into another: puts everything where it ends at once. */
 	private arrive: (() => void) | null = null;
 	private leave(old: HTMLElement): void {
 		old.removeClass("is-leaving");
+		if (this.lone < 0 && this.page.alone >= 0) {
+			this.pageEl.removeClass("is-alone");
+			this.restyle();
+			this.page.only(-1, this.page.view.state.selection.main.head, 300);
+		}
 		if (old !== this.pageEl && old !== this.cards) old.remove();
 	}
 	/** Where the sheets of the scenes are, in the two views that have them. */
@@ -309,9 +682,9 @@ export class Loom {
 	}
 	/** Where the notes in sight are, whichever way they are shown. */
 	private spots(): Map<string, Spot> {
-		if (this.mode === "full") return this.page.places();
+		if (this.mode === "full" && !this.hasMini) return this.page.places();
 		const out = new Map<string, Spot>(), r = this.root.getBoundingClientRect();
-		for (const el of Array.from(this.cards.querySelectorAll<HTMLElement>("[data-at]"))) {
+		for (const el of Array.from((this.hasMini ? this.mini : this.cards).querySelectorAll<HTMLElement>("[data-at]"))) {
 			const b = el.getBoundingClientRect();
 			if (b.bottom < r.top || !b.width) continue;
 			if (b.top > r.bottom) break;
@@ -332,11 +705,13 @@ export class Loom {
 		return best;
 	}
 	/** The paper of each note in sight goes from where it was to where it is now, while one text gives way to the other. */
-	private travel(notes: Map<string, Spot>, sheets: Map<string, Spot>, old: HTMLElement, now: HTMLElement): void {
+	private travel(notes: Map<string, Spot>, sheets: Map<string, Spot>, old: HTMLElement, now: HTMLElement, edges: HTMLElement[] | null = null): void {
 		if (reduced?.matches) return this.leave(old);
 		now.addClass("is-coming");
 		const layer = createDiv({ cls: "lm-moving" }), running: Animation[] = [];
 		this.root.prepend(layer);
+		const away = edges?.length ? this.root.createDiv({ cls: "lm-ghosts is-over" }) : null;
+		edges?.forEach((e) => away!.append(e));
 		let frame = 0, over = false;
 		const arrive = (this.arrive = () => {
 			if (over) return;
@@ -345,6 +720,7 @@ export class Loom {
 			cancelAnimationFrame(frame);
 			running.forEach((a) => a.cancel());
 			layer.remove();
+			away?.remove();
 			now.removeClass("is-coming");
 			this.leave(old);
 		});
@@ -365,6 +741,7 @@ export class Loom {
 				el.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
 				running.push(el.animate([{ transform: `translate(${a.x - b.x}px,${a.y - b.y}px) scale(${a.w / b.w},${a.h / b.h})` }, { transform: "none" }], { duration: 280, easing: ease, fill: "both" }));
 			});
+			for (const e of edges ?? []) running.push(e.animate([{ transform: "none" }, { transform: `translateY(${e.hasClass("is-after") ? 130 : -180}px)` }], { duration: 200, easing: "ease-in", fill: "both" }));
 			running.push(old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 130, easing: "ease-out", fill: "both" }));
 			const last = now.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 190, delay: 80, easing: "ease-out", fill: "both" });
 			running.push(last);
@@ -383,11 +760,20 @@ export class Loom {
 	}
 	private at = new Map<LoomMode, [number, number]>();
 	private remember(): void {
-		this.host.remember(this.mode, this.page.doc.lineAt(this.page.view.state.selection.main.head).number - 1);
+		this.host.remember(this.lone >= 0 ? this.back : this.mode, this.page.doc.lineAt(this.page.view.state.selection.main.head).number - 1);
 	}
 	private changed(): void {
 		if (!this.page) return;
 		this.undoBtn.toggleClass("is-off", !this.page.canUndo);
+		// (undoing something elsewhere in the story goes there)
+		if (this.lone >= 0 && this.page.alone !== this.lone) {
+			this.lone = this.page.alone;
+			if (this.lone < 0) {
+				this.whole();
+				this.segs.forEach((b, id) => b.toggleClass("is-on", id === this.mode));
+			}
+			this.draw();
+		}
 		this.mark();
 		window.clearTimeout(this.later);
 		this.later = window.setTimeout(() => {
@@ -405,6 +791,7 @@ export class Loom {
 		if (this.counted?.doc !== doc) this.counted = { doc, words: story.scenes.map((s) => s.notes.map((n) => countWords(this.textOf(n)))) };
 		const { words } = this.counted;
 		const total = story.scenes.reduce((t, s, i) => (s.aside ? t : t + words[i].reduce((a, b) => a + b, 0)), 0);
+		if (this.lone >= 0) return this.drawSurgery(words);
 		this.title.setText(plainText(story.title >= 0 ? story.name : this.name) || "Untitled");
 		this.count.setText(many(total, "word"));
 		// (only what has changed is drawn anew: a long story has thousands of notes)
@@ -464,6 +851,15 @@ export class Loom {
 		const at = this.page?.at;
 		this.line.querySelectorAll(".is-here").forEach((e) => e.removeClass("is-here"));
 		if (!at) return;
+		if (this.lone >= 0) {
+			this.minis().forEach((m, i) => {
+				const on = at[0] === this.lone && at[1] === i, fill = m.querySelector<HTMLElement>("u i");
+				if (on && !m.hasClass("is-here")) m.scrollIntoView({ block: "nearest" });
+				m.toggleClass("is-here", on);
+				if (fill) fill.style.width = (on ? this.page.into * 100 : 0) + "%";
+			});
+			return;
+		}
 		const el = this.line.querySelector<HTMLElement>(`[data-s="${at[0]}"]`);
 		el?.addClass("is-here");
 		el?.querySelector(`[data-n="${at[1]}"]`)?.addClass("is-here");
@@ -475,9 +871,10 @@ export class Loom {
 	private cardAt(at: At): HTMLElement | null {
 		return this.cards.querySelector<HTMLElement>(`[data-at="${at.join(".")}"]`);
 	}
-	private do(move: Move | null, say = ""): boolean {
-		const done = this.page.do(move, false);
+	private do(move: Move | null, say = "", cursor?: { was: number }): boolean {
+		const done = this.page.do(move, false, cursor);
 		this.changed();
+		if (this.lone >= 0) this.draw();
 		if (done && say) this.host.say(say, () => this.undo());
 		return done;
 	}
@@ -547,6 +944,11 @@ export class Loom {
 		if (!s.name) name.addClass("is-none");
 		if (small) h.createEl("small", { text: small });
 		name.addEventListener("click", () => this.editScene(si));
+		if (!s.aside) {
+			const b = this.button(h, SCALPEL, "Surgery", () => this.surgery(si), "Surgery");
+			b.addClass("lm-knife");
+			b.addEventListener("pointerdown", (e) => e.stopPropagation());
+		}
 		h.addEventListener("contextmenu", (e) => {
 			e.preventDefault();
 			this.sceneMenu(e, si);
@@ -559,7 +961,7 @@ export class Loom {
 		this.write(el, plainText(s.name), "Name of the scene", (text) => this.change(renameScene(this.page.story, linesOf(this.page.doc), si, escapeText(text.trim(), false))));
 	}
 	private editCard(at: At): void {
-		const el = this.cardAt(at)?.querySelector<HTMLElement>("b"), n = this.page.story.scenes[at[0]]?.notes[at[1]];
+		const card = this.lone >= 0 ? this.minis()[at[1]] : this.cardAt(at), el = card?.querySelector<HTMLElement>("b"), n = this.page.story.scenes[at[0]]?.notes[at[1]];
 		if (!el || !n) return;
 		el.closest(".is-untitled")?.removeClass("is-untitled");
 		this.write(el, n.title, "Title", (text) => this.change(setTitle(this.page.story, at, text)));
@@ -585,7 +987,9 @@ export class Loom {
 			this.drawn = "";
 			// (a change from another device in the meantime: the place may be another's now)
 			if (keep && now !== text && this.page.doc.eq(doc)) done(now);
+			el.removeClass("is-editing");
 			this.changed();
+			if (this.lone >= 0) this.draw();
 		};
 		el.addEventListener("blur", () => end(true), ac);
 		el.addEventListener("keydown", (e) => {
@@ -593,7 +997,8 @@ export class Loom {
 			if (e.key !== "Enter" && e.key !== "Escape") return;
 			e.preventDefault();
 			end(e.key === "Enter");
-			this.root.focus({ preventScroll: true });
+			if (this.lone >= 0) this.page.view.contentDOM.focus({ preventScroll: true });
+			else this.root.focus({ preventScroll: true });
 		}, ac);
 	}
 
@@ -710,7 +1115,7 @@ export class Loom {
 			});
 		});
 	}
-	private hold(e: PointerEvent, el: HTMLElement, on: { start(): void; move(x: number, y: number): void; drop(): void; end(): void; click?(): void }): void {
+	private hold(e: PointerEvent, el: HTMLElement, on: { start(): void; move(x: number, y: number): void; drop(): void; end(): void; click?(): void }, scroller = this.cards, edge = 130): void {
 		const from = { x: e.clientX, y: e.clientY }, box = el.getBoundingClientRect(), doc = this.page.doc, ac = new AbortController();
 		let ghost: HTMLElement | null = null, last = from, roll = 0;
 		const place = () => {
@@ -720,10 +1125,10 @@ export class Loom {
 			on.move(last.x, last.y);
 		};
 		const step = () => {
-			const r = this.cards.getBoundingClientRect(), up = r.top + 120 - last.y, down = last.y - (r.bottom - 140);
+			const r = scroller.getBoundingClientRect(), up = r.top + edge - last.y, down = last.y - (r.bottom - edge);
 			const by = up > 0 ? -Math.min(24, up / 5) : down > 0 ? Math.min(24, down / 5) : 0;
 			if (by) {
-				this.cards.scrollTop += by;
+				scroller.scrollTop += by;
 				on.move(last.x, last.y);
 			}
 			roll = requestAnimationFrame(step);
@@ -772,10 +1177,10 @@ export class Loom {
 				if (page.canComment) add("Comment", "message-square-plus", () => page.comment());
 				add("Start a new scene here", "heading", () => page.sceneHere());
 			}
-			add(n.title ? "Change title" : "Add title", "pencil", () => (this.mode === "titles" ? this.editCard(at) : this.mode === "full" ? page.editTitle(at) : (this.setMode("full", at), page.editTitle(at))));
+			add(n.title ? "Change title" : "Add title", "pencil", () => (this.mode === "titles" || this.hasMini ? this.editCard(at) : this.mode === "full" ? page.editTitle(at) : (this.setMode("full", at), page.editTitle(at))));
 			add("Colour", "palette", () => this.colours(e, at));
 			if (at[1] > 0) add("Join to the note above", "fold-vertical", () => this.do(joinNote(page.story, linesOf(page.doc), at)));
-			if (!scene.aside) add("Set aside", "archive", () => this.do(setAside(page.story, linesOf(page.doc), at), "Set aside, at the end of the story."));
+			if (!scene.aside) add("Set aside", "archive", () => this.do(setAside(page.story, linesOf(page.doc), at), "Set aside, at the end of the story.", this.lone >= 0 ? { was: page.doc.line(Math.max(1, (n.mark < 0 ? n.from : n.mark) + 1)).from } : undefined));
 			add("Delete note", "trash-2", () => this.do(removeNote(page.story, at), "Note deleted."), true);
 		}
 		if (items.length || text) this.host.menu(e, items, text);
@@ -831,6 +1236,7 @@ export class Loom {
 		st.setProperty("--lm-em", String(width));
 		st.setProperty("--lm-indent", indent + "em");
 		this.root.dataset.comments = this.host.look.comments;
+		this.layout();
 		this.page?.redraw();
 		this.page?.view.requestMeasure();
 	}
@@ -883,7 +1289,7 @@ export class Loom {
 					});
 				}
 			};
-			if (this.mode === "titles") pick("Length on cards", [["line", "Line"], ["words", "Words"], ["off", "Off"]] as const, look.length, (length) => set({ length }));
+			if (this.mode === "titles" || this.hasMini) pick("Length on cards", [["line", "Line"], ["words", "Words"], ["off", "Off"]] as const, look.length, (length) => set({ length }));
 			pick("Comments", [["open", "Open"], ["all", "All"], ["off", "Off"]] as const, look.comments, (comments) => set({ comments }));
 			const marks = this.page.wordMarks;
 			if (marks) {
@@ -981,6 +1387,7 @@ export class Loom {
 		if (i) this.findCount.setText(`${i} of ${this.page.hits.length}`);
 	}
 	toggleFind(on = !this.findBar.hasClass("is-on")): void {
+		this.findInput.placeholder = this.lone >= 0 ? "Find in this scene" : "Find in the story";
 		this.findBar.toggleClass("is-on", on);
 		if (on) {
 			const sel = this.page.view.state.selection.main;
