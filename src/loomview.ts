@@ -292,6 +292,44 @@ async function copied(): Promise<{ html: string; text: string } | null> {
 	}
 }
 
+/** Asks before a whole story is cut into notes anew. */
+export class LoomRecut extends Modal {
+	private how: "paragraphs" | "headings" | null = null;
+	constructor(app: App, private loom: Loom) {
+		super(app);
+	}
+	onOpen(): void {
+		this.modalEl.addClass("lm-import", "yd-scope");
+		this.titleEl.setText("Cut the whole story again?");
+		this.draw();
+	}
+	onClose(): void {
+		this.contentEl.empty();
+	}
+	private draw(): void {
+		const { contentEl: el, loom } = this;
+		el.empty();
+		el.createDiv({ cls: "lm-hint", text: "This changes where every note begins and ends. The text stays as it is, and so do titles and colours." });
+		const list = el.createDiv({ cls: "lm-choices" });
+		const choose = (how: "paragraphs" | "headings", title: string, none: string) => {
+			const { now, then } = loom.recut(how), b = list.createEl("button", { cls: "lm-choice" + (this.how === how ? " is-on" : "") });
+			b.createEl("b", { text: title });
+			b.createSpan({ text: now === then ? none : `${now} notes would become ${then}` });
+			b.disabled = now === then;
+			b.addEventListener("click", () => ((this.how = how), this.draw()));
+		};
+		choose("paragraphs", "At every paragraph", "It is cut like this already");
+		choose("headings", "Only at headings", "There is nothing to join");
+		new Setting(el)
+			.addButton((b) => b.setButtonText("Leave it as it is").onClick(() => this.close()))
+			.addButton((b) => b.setButtonText("Cut it again").setCta().setDisabled(!this.how).onClick(() => {
+				const { how } = this;
+				this.close();
+				if (how) loom.recut(how).run();
+			}));
+	}
+}
+
 /** Brings a Word document, or anything copied, into a new Loom. The document itself is only read. */
 export class LoomImport extends Modal {
 	private source: Source | null = null;
@@ -422,7 +460,7 @@ export class LoomImport extends Modal {
 		choose("paragraphs", "At every paragraph", plural(count("paragraphs").notes, "note"));
 		if (hasGaps(source.paras)) choose("gaps", "At its gaps", `${plural(count("gaps").notes, "note")}, one for each stretch between empty lines or * * *`);
 		choose("headings", "At its headings", heads ? `${plural(heads, "scene")}, each one long note` : "It has no headings, so the whole story would be one note");
-		el.createDiv({ cls: "lm-hint", text: "You can try the other way later from the Loom’s options." });
+		el.createDiv({ cls: "lm-hint", text: "You can split and join notes yourself afterwards." });
 		if (source.paras.some((p, i) => i && !p.level && !p.runs.some((r) => r.text.trim()))) {
 			new Setting(el).setName("Keep empty lines").setDesc("The empty lines between paragraphs in your document.").addToggle((t) => t.setValue(this.keep).onChange((v) => ((this.keep = v), this.draw())));
 		}

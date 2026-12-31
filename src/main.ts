@@ -41,7 +41,7 @@ import { attachFeel, openFrom } from "./feel";
 import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, relinkBlock, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
 import { NotePicker, TaggedPicker } from "./pickers";
 import { PAINTINGS, ofTheDay } from "./pictures";
-import { LOOM_ICON, LOOM_ICON_SVG, LOOM_KEY, LOOM_VIEW, LoomImport, LoomView, makeLoom } from "./loomview";
+import { LOOM_ICON, LOOM_ICON_SVG, LOOM_KEY, LOOM_VIEW, LoomImport, LoomRecut, LoomView, makeLoom } from "./loomview";
 import type { LoomLook } from "./loom";
 
 export const VIEW_TYPE = "yarn-view";
@@ -312,6 +312,17 @@ export default class YarnPlugin extends Plugin {
 				const page = this.app.workspace.getActiveViewOfType(LoomView)?.loom?.page;
 				if (!page?.canComment || page.view.dom.closest<HTMLElement>(".lm-root")?.dataset.mode !== "full") return false;
 				if (!checking) page.comment();
+				return true;
+			},
+		});
+		this.addCommand({
+			id: "recut-loom",
+			name: "Cut this whole Loom into notes again",
+			icon: "scissors",
+			checkCallback: (checking) => {
+				const loom = this.app.workspace.getActiveViewOfType(LoomView)?.loom;
+				if (!loom) return false;
+				if (!checking) new LoomRecut(this.app, loom).open();
 				return true;
 			},
 		});

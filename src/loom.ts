@@ -504,7 +504,8 @@ export class Loom {
 				card.dataset.at = si + "." + ni;
 				if (n.color) card.dataset.color = n.color;
 				card.createEl("b", { text: name.text });
-				if (length === "line") card.createEl("u").style.width = `min(calc(100% - 32px), max(5px, ${Math.min(words[si][ni] * 1.2, (150 * words[si][ni]) / longest).toFixed(1)}px))`;
+				// the longest leaves room for a count of comments, so that all of them stay true to each other
+				if (length === "line") card.createEl("u").style.width = `max(5px, ${Math.min(words[si][ni] * 1.2, (100 * words[si][ni]) / longest).toFixed(1)}px)`;
 				else if (length === "words") card.createEl("small", { text: String(words[si][ni]) });
 				this.badge(card, n);
 				this.wire(card, [si, ni]);
@@ -893,20 +894,23 @@ export class Loom {
 					this.takeMarks();
 				});
 			}
-			el.createEl("hr");
-			el.createEl("h4", { text: "Cut the whole story into notes" });
-			const cut = el.createDiv({ cls: "lm-cuts" });
-			const act = (text: string, edits: () => LineEdit[], nothing: string, done: string) =>
-				cut.createEl("button", { text }).addEventListener("click", () => {
-					const e = edits();
-					this.pop?.close();
-					if (!e.length) return this.host.say(nothing);
-					this.change(e);
-					this.host.say(done, () => this.undo());
-				});
-			act("At every paragraph", () => cutAtParagraphs(this.page.story, linesOf(this.page.doc)), "Every paragraph is a note already.", "Every paragraph is a note now.");
-			act("Only at headings", () => cutAtHeadings(this.page.story), "There is nothing to join.", "Notes without a title or colour were joined. The text is as it was.");
 		});
+	}
+	/** The whole story cut into notes anew: how many there are, how many there would be, and doing it. */
+	recut(how: "paragraphs" | "headings"): { now: number; then: number; run(): void } {
+		this.page.finish();
+		const { story, doc } = this.page, now = story.scenes.reduce((n, s) => n + s.notes.length, 0);
+		const edits = how === "paragraphs" ? cutAtParagraphs(story, linesOf(doc)) : cutAtHeadings(story);
+		return {
+			now,
+			then: how === "paragraphs" ? now + edits.length : now - edits.length,
+			run: () => {
+				// (another device may have changed it in the meantime)
+				if (!edits.length || !this.page.doc.eq(doc)) return this.host.say("The story has changed since. Please try again.");
+				this.change(edits);
+				this.host.say("Cut into notes again. The text is as it was.", () => this.undo());
+			},
+		};
 	}
 	private fonts(el: HTMLElement, pick: (font: string) => void): void {
 		const find = el.createDiv({ cls: "lm-search" });
