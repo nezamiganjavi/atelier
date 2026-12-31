@@ -29,7 +29,7 @@ export type CommentsShown = "open" | "all" | "off";
 
 /** The icon of Surgery, as Obsidian knows it. */
 export const SCALPEL = "loom-scalpel";
-export const SCALPEL_SVG = `<g transform="scale(4.16667)" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.65 15.71L21.29 8.07A2.8 2.8 0 0 0 17.33 4.11L9.69 11.75"/><path d="M9.69 11.75L1.91 19.53C5.87 21.65 10.54 20.66 14.21 16.28Z"/></g>`;
+export const SCALPEL_SVG = `<g transform="scale(4.16667)" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12.23 14.86C15.35 12.32 19.09 10.41 21.78 7.72A2.7 2.7 0 0 0 17.96 3.9C15.27 6.59 12.66 9.63 9.83 12.46"/><path d="M9.83 12.46L2.48 19.81C6.22 21.72 9.83 20.1 13.22 15.85Z"/></g>`;
 
 /** Came from the file, not from the writer: a sync, or another window. */
 const outside = Annotation.define<boolean>();
