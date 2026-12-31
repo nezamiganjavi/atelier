@@ -584,9 +584,9 @@ export class Loom {
 			const name = nameOf(doc, n), card = this.mini.createDiv({ cls: "lm-m" + (name.own ? "" : " is-untitled") });
 			card.dataset.at = si + "." + ni;
 			if (n.color) card.dataset.color = n.color;
-			const begins = /^.{0,22}(?=\s)/.exec(name.text)?.[0];
-			card.createEl("b", { text: name.own || name.text.length < 26 || !begins ? name.text : begins.replace(/[\s,;:.…]+$/, "") + "…" });
-			if (length === "line") card.createEl("u").createEl("i").parentElement!.style.width = `max(9px, ${((165 * words[si][ni]) / longest).toFixed(1)}px)`;
+			card.createEl("b", { text: name.text });
+			card.dataset.name = name.text;
+			if (length === "line") card.createEl("u").createEl("i").parentElement!.style.width = `max(9px, ${((160 * words[si][ni]) / longest).toFixed(1)}px)`;
 			else if (length === "words") card.createEl("small", { text: String(words[si][ni]) });
 			this.badge(card, n);
 			this.wireMini(card, [si, ni]);
@@ -611,12 +611,34 @@ export class Loom {
 		st.setProperty("--paper-w", width + "px");
 		const low = r.width - left - width < this.tools.offsetWidth + 22;
 		this.root.toggleClass("is-low", low);
+		st.setProperty("--mini-w", Math.max(240, Math.min(300, left - 44)) + "px");
+		this.fit();
 		const [a, b] = this.edges, top = a.hasClass("is-none") ? 92 : a.offsetHeight + (low ? 66 : 0) + 26, bot = b.hasClass("is-none") ? lift : b.offsetHeight + lift;
 		if (this.page.room.top === top + 14 && this.page.room.bottom === bot + 50) return;
 		st.setProperty("--lm-top", top + "px");
 		st.setProperty("--lm-bot", bot + "px");
 		this.page.room = { top: top + 14, bottom: bot + 50 };
 		this.page.view.requestMeasure();
+	}
+	/** The small cards are all one size: with room for a second line when one of the titles needs it. */
+	private fit(): void {
+		const all = this.minis(), top = this.mini.scrollTop;
+		if (!all.length || !this.hasMini || this.mini.querySelector(".is-editing")) return;
+		const names = all.map((m) => m.querySelector("b")!);
+		const own = names.filter((_, i) => !all[i].hasClass("is-untitled"));
+		all.forEach((m) => m.removeClass("is-two"));
+		const two = own.some((b) => b.scrollWidth > b.clientWidth);
+		all.forEach((m, i) => {
+			m.toggleClass("is-two", two);
+			if (!m.hasClass("is-untitled")) return;
+			// (the first words of a note without a title)
+			const text = m.dataset.name ?? "", most = two ? 44 : 22, begins = text.length < most + 4 ? "" : new RegExp(`^.{0,${most}}(?=\\s)`).exec(text)?.[0];
+			names[i].setText(begins ? begins.replace(/[\s,;:.…]+$/, "") + "…" : text);
+		});
+		// what is still too long is said when the mouse is on it
+		const cut = own.map((b) => b.scrollHeight > b.clientHeight + 2 || b.scrollWidth > b.clientWidth);
+		own.forEach((b, i) => (cut[i] ? b.setAttribute("aria-label", b.textContent ?? "") : b.removeAttribute("aria-label")));
+		this.mini.scrollTop = top;
 	}
 	private wireMini(card: HTMLElement, at: At): void {
 		card.addEventListener("contextmenu", (e) => {
