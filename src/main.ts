@@ -221,7 +221,7 @@ export default class YarnPlugin extends Plugin {
 		addIcon(WEAVE_ICON, WEAVE_ICON_SVG);
 		this.addRibbonIcon(ICON, "Open Yarn", () => void this.activate(true));
 		// Every command has an icon: Obsidian's phone bar shows a question mark for one without.
-		this.addCommand({ id: "open", icon: ICON, name: "Open board", callback: () => void this.activate(true) });
+		this.addCommand({ id: "open", icon: ICON, name: "Open Yarn", callback: () => void this.activate(true) });
 		this.addCommand({ id: "new-note", icon: "square-pen", name: "New note", callback: () => void this.createNote() });
 		this.addCommand({
 			id: "search",
@@ -300,7 +300,10 @@ export default class YarnPlugin extends Plugin {
 			id: "new-loom",
 			name: "New Loom",
 			icon: "file-plus-2",
-			callback: async () => void this.openLoom(await makeLoom(this.app, "Untitled story", "# Untitled story\n")),
+			callback: async () => {
+				await this.openLoom(await makeLoom(this.app, "Untitled story", "# Untitled story\n"));
+				this.app.workspace.getActiveViewOfType(LoomView)?.nameIt();
+			},
 		});
 		this.addCommand({
 			id: "export-loom",
@@ -326,7 +329,7 @@ export default class YarnPlugin extends Plugin {
 			icon: "clipboard-list",
 			callback: async () => {
 				await navigator.clipboard.writeText(this.layoutReport());
-				new Notice("Yarn layout report copied");
+				new Notice("Atelier layout report copied");
 			},
 		});
 		this.addCommand({
@@ -334,7 +337,7 @@ export default class YarnPlugin extends Plugin {
 			name: "Copy search timing report (for troubleshooting)",
 			icon: "timer",
 			callback: async () => {
-				const notice = new Notice("Yarn: measuring search…", 0);
+				const notice = new Notice("Atelier: measuring search…", 0);
 				let report: string;
 				try {
 					report = await this.searchReport();
@@ -342,7 +345,7 @@ export default class YarnPlugin extends Plugin {
 					notice.hide();
 				}
 				await navigator.clipboard.writeText(report);
-				new Notice("Yarn search timing report copied");
+				new Notice("Atelier search timing report copied");
 			},
 		});
 
@@ -367,7 +370,7 @@ export default class YarnPlugin extends Plugin {
 				() => {
 					const files = [...relinked];
 					relinked.clear();
-					for (const f of files) void this.fixWeave(f).catch((e) => console.error("Yarn: could not update the weave in", f.path, e));
+					for (const f of files) void this.fixWeave(f).catch((e) => console.error("Atelier: could not update the weave in", f.path, e));
 				},
 				600,
 				true,
@@ -579,7 +582,7 @@ export default class YarnPlugin extends Plugin {
 	/** Snapshot of the layout around the board, for troubleshooting on a device. */
 	layoutReport(): string {
 		const view = this.app.workspace.getActiveViewOfType(YarnView) ?? this.app.workspace.getLeavesOfType(VIEW_TYPE)[0]?.view;
-		const lines = [`Yarn ${this.manifest.version} · Obsidian ${(this.app as unknown as { appVersion?: string }).appVersion ?? "?"} · ${window.innerWidth}x${window.innerHeight} @${window.devicePixelRatio}`];
+		const lines = [`Atelier ${this.manifest.version} · Obsidian ${(this.app as unknown as { appVersion?: string }).appVersion ?? "?"} · ${window.innerWidth}x${window.innerHeight} @${window.devicePixelRatio}`];
 		lines.push(`toolbars hidden: ${document.body.classList.contains(CHROME_CLASS)}`);
 		let e: HTMLElement | null = view instanceof YarnView ? view.contentEl : null;
 		while (e && e !== document.documentElement) {
@@ -603,7 +606,7 @@ export default class YarnPlugin extends Plugin {
 		const notes = this.listNotes();
 		const files = notes.map((n) => this.file(n.id)).filter((f): f is TFile => !!f);
 		const where = Platform.isMobile ? (Platform.isAndroidApp ? "Android" : Platform.isIosApp ? "iOS" : "mobile") : "desktop";
-		const lines = [`Yarn ${this.manifest.version} · Obsidian ${(this.app as unknown as { appVersion?: string }).appVersion ?? "?"} · ${where} · ${window.innerWidth}x${window.innerHeight} @${window.devicePixelRatio}`];
+		const lines = [`Atelier ${this.manifest.version} · Obsidian ${(this.app as unknown as { appVersion?: string }).appVersion ?? "?"} · ${where} · ${window.innerWidth}x${window.innerHeight} @${window.devicePixelRatio}`];
 		const before = this.searchIndex.stats();
 		lines.push(`notes: ${notes.length} · in the search index: ${before.notes} (${(before.chars / 1e6).toFixed(2)}M characters) · files read so far: ${before.reads}`);
 		lines.push(before.warmMs < 0 ? "background fill: has not run yet" : `background fill: read ${before.warmNotes} notes in ${ms(before.warmMs)}`);
@@ -1104,7 +1107,7 @@ export default class YarnPlugin extends Plugin {
 			);
 			return true;
 		} catch (e) {
-			console.error("Yarn: could not save a note's style", e);
+			console.error("Atelier: could not save a note's style", e);
 			new Notice(`Couldn't change “${f.basename}”. Its properties may have a mistake in them: open the note to check the lines at its top.`, 8000);
 			return false;
 		} finally {
@@ -1197,7 +1200,7 @@ export default class YarnPlugin extends Plugin {
 			else file = await this.app.vault.create(path, build(""));
 			if (!(await this.app.vault.read(file)).includes(text)) throw new Error("the text did not arrive in the new note");
 		} catch (e) {
-			console.error("Yarn: pull thread failed", e);
+			console.error("Atelier: pull thread failed", e);
 			new Notice("Couldn't pull the thread. Nothing was removed from this note.");
 			return;
 		}
@@ -1218,7 +1221,7 @@ export default class YarnPlugin extends Plugin {
 					}
 				});
 			} catch (e) {
-				console.error("Yarn: pull thread could not set properties", e);
+				console.error("Atelier: pull thread could not set properties", e);
 				new Notice("Pulled, but the new note's properties could not be set.");
 			}
 		}
@@ -1245,7 +1248,7 @@ export default class YarnPlugin extends Plugin {
 		if (!name) return null;
 		const template = [name, name + ".md"].map((n) => this.app.vault.getAbstractFileByPath(normalizePath(n))).find((f) => f instanceof TFile);
 		if (!template) {
-			if (this.settings.pullTemplate.trim()) new Notice(`Yarn: template “${name}” not found, pulling without it.`);
+			if (this.settings.pullTemplate.trim()) new Notice(`Atelier: template “${name}” not found, pulling without it.`);
 			return null;
 		}
 		const basename = path.slice(path.lastIndexOf("/") + 1, -3);
@@ -1856,7 +1859,7 @@ class WeaveView extends ItemView {
 					);
 				});
 			} catch (e) {
-				console.error("Yarn: could not mark", f.path, e);
+				console.error("Atelier: could not mark", f.path, e);
 				failed++;
 			}
 		}
@@ -1980,9 +1983,9 @@ class YarnSettingTab extends PluginSettingTab {
 				);
 			new Setting(containerEl)
 				.setName("Picture above pinned notes")
-				.setDesc("For the Default theme. Yarn's four Monet paintings, or the pictures in one of your folders, a different one each day. A pinned note with a picture of its own is shown there instead.")
+				.setDesc("For the Default theme. Atelier's four Monet paintings, or the pictures in one of your folders, a different one each day. A pinned note with a picture of its own is shown there instead.")
 				.addDropdown((d) => {
-					d.addOptions({ yarn: "Yarn's paintings", none: "No picture" });
+					d.addOptions({ yarn: "Atelier's paintings", none: "No picture" });
 					const folders = [...this.plugin.pictureFolders()].sort((a, b) => a[0].localeCompare(b[0]));
 					for (const [path, pics] of folders) d.addOption("folder:" + path, `${path === "/" ? "Top of the vault" : path} (${pics.length})`);
 					if (s.pinPicture.startsWith("folder:") && !folders.some(([path]) => "folder:" + path === s.pinPicture)) d.addOption(s.pinPicture, s.pinPicture.slice(7) + " (no pictures)");

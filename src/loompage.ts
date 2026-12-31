@@ -108,7 +108,7 @@ function replace(doc: Text, from: number, to: number, insert: string, how: { typ
 	const a = doc.lineAt(from), b = doc.lineAt(to), pa = partOf(a.text), pb = partOf(b.text);
 	const ia = Math.max(0, from - a.from - pa.at), ib = Math.max(0, Math.min(pb.body.length, to - b.from - pb.at));
 	const head = toRuns(pa.body, 0, Math.min(ia, pa.body.length)), tail = toRuns(pb.body, ib);
-	const signs = !how.markdown && how.typed == null && /[*_~=\\<]/.test(insert);
+	const signs = !how.markdown && !how.typed && /[*_~=\\<]/.test(insert);
 	const f = how.typed ?? (to > from ? flagsAt(doc, settle(doc, skipRight(doc, from) + 1, true)) : flagsAt(doc, from));
 	const runs = (l: string): Run[] => (how.markdown ? toRuns(l) : l ? [{ text: l, f }] : []);
 	const lines = insert.split("\n");
@@ -171,6 +171,11 @@ const keeper = EditorState.transactionFilter.of((tr) => {
 				// a space at the edge of a formatted passage can't be written as part of it, but what follows is meant to be
 				const f = tr.startState.field(pending) ?? flagsAt(doc, from), after = tr.startState.changes(got.changes).apply(doc);
 				if (flagsAt(after, got.cursor) !== f) effects.push(setPending.of(f));
+			}
+			if (tr.isUserEvent("input.type") && /^[*_~=>]$/.test(insert)) {
+				// a sign that closes a format has been typed: what follows is outside it
+				const after = tr.startState.changes(got.changes).apply(doc), line = after.lineAt(got.cursor), p = partOf(line.text), at = got.cursor - line.from - p.at;
+				if (at > 0 && inlineOf(p).hidden[at - 1]) effects.push(setPending.of(toRuns(p.body.slice(0, at) + " x").pop()!.f));
 			}
 			return [{ changes: got.changes, selection: { anchor: got.cursor }, effects, userEvent: event, scrollIntoView: tr.scrollIntoView, annotations: whole.of(true) }];
 		}
@@ -433,7 +438,7 @@ function enter(view: EditorView): boolean {
 	const story = state.field(storyField), tail = toRuns(p.body, cut), n = line.number;
 	const s = story.scenes.find((x) => x.head === n - 1), first = s?.notes[0];
 	const into = s ? (first ? first.from : s.to) : n;
-	const there = first && first.to > first.from ? doc.line(first.from + 1) : null;
+	const there = first && first.to > first.from ? doc.line(first.from + 1) : !s && n < doc.lines ? doc.line(n + 1) : null;
 	if (!lengthOf(tail) && there && !there.length) {
 		view.dispatch({ selection: { anchor: there.from }, scrollIntoView: true });
 		return true;

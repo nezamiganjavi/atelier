@@ -41,7 +41,7 @@ export function openSyncLog(app: App): void {
 	try {
 		(app as unknown as { commands?: { executeCommandById?(id: string): boolean } }).commands?.executeCommandById?.("sync:open-sync-log");
 	} catch (e) {
-		console.error("Yarn: couldn't open the Sync log", e);
+		console.error("Atelier: couldn't open the Sync log", e);
 	}
 }
 

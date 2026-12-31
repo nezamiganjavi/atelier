@@ -187,3 +187,26 @@ test("moving, joining, splitting off and setting aside never lose or change a li
 	}
 	assert.ok(done > 12000, String(done));
 });
+
+test("deleting a note takes that note alone, and taking a heading away keeps its text", () => {
+	const r = rng(77);
+	let done = 0;
+	for (let k = 0; k < 4000; k++) {
+		const doc = Text.of(storyText(r).split("\n")), all = doc.toString().split("\n"), story = M.readStory(doc), was = notesOf(doc);
+		const si = Math.floor(r() * story.scenes.length), sc = story.scenes[si], ni = Math.floor(r() * (sc?.notes.length ?? 0));
+		if (sc?.notes[ni]) {
+			const n = sc.notes[ni], next = apply(doc, M.removeNote(story, [si, ni])?.edits ?? []);
+			const gone = all.slice(n.from, n.to).filter((l) => !isMark(l));
+			const left = writing(next), want = [...all.slice(0, n.from), ...all.slice(n.to)].filter((l) => !isMark(l));
+			assert.deepEqual(left.filter(Boolean), want.filter(Boolean), JSON.stringify([k, all, si, ni]));
+			assert.ok(left.length + gone.length >= all.filter((l) => !isMark(l)).length);
+			done++;
+		}
+		if (sc && sc.head >= 0 && si && !sc.aside) {
+			const next = apply(doc, M.joinScene(story, si));
+			assert.deepEqual(writing(next).filter(Boolean), all.filter((l, i) => i !== sc.head && !isMark(l)).filter(Boolean), JSON.stringify([k, all, si]));
+			assert.equal(notesOf(next).flat().map((x) => x.title).filter(Boolean).length, was.flat().map((x) => x.title).filter(Boolean).length);
+		}
+	}
+	assert.ok(done > 1500, String(done));
+});

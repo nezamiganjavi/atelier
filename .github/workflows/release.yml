@@ -1,5 +1,5 @@
 # Publishes a GitHub release (main.js, manifest.json, styles.css) for the version in
-# manifest.json. BRAT installs and auto-updates Yarn from these releases.
+# manifest.json. BRAT installs and auto-updates Atelier from these releases.
 #
 # Runs when:
 #  - main is pushed with a manifest.json change (bump the version → new release),

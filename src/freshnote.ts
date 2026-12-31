@@ -55,7 +55,7 @@ export class FreshNote {
 			await vault.trash(this.file, !local);
 			return true;
 		} catch (e) {
-			console.error("Yarn: could not move an empty note to the trash", e);
+			console.error("Atelier: could not move an empty note to the trash", e);
 			return false;
 		}
 	}

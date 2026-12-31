@@ -744,7 +744,7 @@ export class Loom {
 			list.empty();
 			for (const f of [...("yarn’s own".includes(q) ? [""] : []), ...names].slice(0, 400)) {
 				const b = list.createEl("button", { cls: "lm-font" + (f === look.font ? " is-on" : "") });
-				const t = b.createSpan({ text: f || "Yarn’s own" });
+				const t = b.createSpan({ text: f || "Atelier’s own" });
 				t.style.fontFamily = f ? `${JSON.stringify(f)}, "Yarn Page"` : `"Yarn Page"`;
 				if (f === look.font) this.host.icon(b.createSpan({ cls: "lm-ic" }), "check");
 				b.addEventListener("click", () => {

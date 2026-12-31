@@ -1473,7 +1473,7 @@ export class Board {
 					card.dataset.idx = String(start + i);
 					cards.push(card);
 				} catch (e) {
-					console.error("Yarn: failed to render", note.id, e);
+					console.error("Atelier: failed to render", note.id, e);
 				}
 			});
 			this.unseen = new Set(cards);
@@ -1527,7 +1527,7 @@ export class Board {
 				this.fitContent(card);
 				card.dataset.h = String(card.offsetHeight);
 			} catch (e) {
-				console.error("Yarn: failed to render", note.id, e);
+				console.error("Atelier: failed to render", note.id, e);
 			}
 		});
 		if (this.panel) {
@@ -1574,7 +1574,7 @@ export class Board {
 					heights.set(card, card.getBoundingClientRect().height);
 					built.push(card);
 				} catch (e) {
-					console.error("Yarn: failed to render", note.id, e);
+					console.error("Atelier: failed to render", note.id, e);
 				}
 			});
 			measure.remove();

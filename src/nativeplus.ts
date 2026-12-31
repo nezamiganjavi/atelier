@@ -56,7 +56,7 @@ export class NativePlus {
 					buttons = bar.buttons.length;
 				}
 			} catch (e) {
-				console.warn("Yarn: Obsidian's + menu is not as expected, leaving it alone", e);
+				console.warn("Atelier: Obsidian's + menu is not as expected, leaving it alone", e);
 				out = bar;
 			}
 			if (buttons !== this.buttons) {

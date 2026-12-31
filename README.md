@@ -1,14 +1,24 @@
-# Yarn
+# Atelier
 
-A roomy, card-based home screen for Obsidian, built for phones:
+A place in Obsidian to gather notes and write stories from them. It has three parts:
+
+- **Yarn**, a roomy board of all your notes.
+- **Weaves**, which put the notes of one story in order, scene by scene.
+- **Looms**, which hold the story itself: one page to write on, cut into notes you can shuffle.
+
+(The plugin was called Yarn until 1.6.3. Its folder and its settings still are, so nothing has to be moved.)
+
+## Yarn
+
+A card-based home screen, built for phones:
 
 - **Card grid.** Notes appear as cards in a two-column masonry layout (more columns on tablets), newest edited first. Cards load in batches as you scroll, so large vaults stay fast.
-- **Search bar.** Searches note titles and text as you type. Separate words must all match. Yarn reads your notes for searching in the background shortly after Obsidian starts, so results are immediate. If you search before that has finished, matches from titles and labels show at once and the rest follow. If search ever feels slow, run the command **Yarn: Copy search timing report**, which measures where the time goes on that device. The report contains no note text and no search words.
-- **Big + button.** Creates a note in Obsidian's *Default location for new notes* and opens it ready to type. On phones where Obsidian (1.16 and later) floats its own + in the same corner, Yarn leaves that one in charge: tap it, then **Note**. On Android, **Obsidian's + button** in Yarn's settings can make a single tap start a new note everywhere, without the menu.
+- **Search bar.** Searches note titles and text as you type. Separate words must all match. Yarn reads your notes for searching in the background shortly after Obsidian starts, so results are immediate. If you search before that has finished, matches from titles and labels show at once and the rest follow. If search ever feels slow, run the command **Atelier: Copy search timing report**, which measures where the time goes on that device. The report contains no note text and no search words.
+- **Big + button.** Creates a note in Obsidian's *Default location for new notes* and opens it ready to type. On phones where Obsidian (1.16 and later) floats its own + in the same corner, Yarn leaves that one in charge: tap it, then **Note**. On Android, **Obsidian's + button** in Atelier's settings can make a single tap start a new note everywhere, without the menu.
 - **Colours and wallpapers.** Long-press a card (or right-click it on desktop) to open the sheet. It offers 11 colours, each with light and dark versions, 9 built-in wallpapers, and the option to use any image from your vault as a wallpaper.
 - **Pin notes.** Long-press a card and tap **Pin**. Pinned notes stay at the top under "Pinned", and everything else goes under "Others".
 - **Hide Obsidian's toolbars.** The ⤢ button in the search bar hides Obsidian's top header and bottom bar while the board is open. Tap it again to bring them back. Obsidian 1.16's native phone bar can't be hidden this way and stays.
-- **Yarn in the bottom bar.** In Obsidian 1.16 and later, go to Settings → Interface → Navigation, choose **Add a command...** and pick **Yarn: Open board** to keep the board one tap away.
+- **Yarn in the bottom bar.** In Obsidian 1.16 and later, go to Settings → Interface → Navigation, choose **Add a command...** and pick **Atelier: Open Yarn** to keep the board one tap away.
 - **Sync dot.** On phones and tablets, a tiny dot in the search bar shows what Obsidian Sync is doing, in the same colours as Obsidian's own icon: green when synced, purple while syncing, a purple ring when paused, red for an error or no connection. Tap it to open Obsidian's **Sync log**. It only shows when Obsidian Sync is switched on; other sync services don't report to Obsidian.
 - **Tags.** A note's tags (from properties or inline `#tags`) show as one row of chips at the bottom of its card. Tap a chip, or type `#Stories` in the search bar, to see only notes with that tag. Nested tags such as `#Stories/Lalka` count too. Lines that contain only tags are left out of the preview, since the chips already show them.
 - **Label picker and search tricks.** Tapping the empty search bar lists all your labels with note counts, plus **Unlabelled**. In the search box, `#unlabelled` finds notes with no tags, and a leading `-` excludes matches (for example `-#Stories` or `-draft`). You can combine terms: `#Stories -#Stories/Lalka`.
@@ -51,24 +61,24 @@ Changing a colour keeps the note's "last modified" time, so the note doesn't jum
 
 ## Pull thread
 
-When one note has ended up holding several beats, select one of them and choose **Pull thread** (the note with a loose thread) in the right-click menu, or run **Yarn: Pull thread** from the command palette. The selected text is cut out of the note and put into a new note of its own. Several pieces selected at once (hold Alt while you select) go into one new note, in their order. By default nothing is left behind, no link either, and you stay where you are. Undo puts the text back; the new note stays.
+When one note has ended up holding several beats, select one of them and choose **Pull thread** (the note with a loose thread) in the right-click menu, or run **Atelier: Pull thread** from the command palette. The selected text is cut out of the note and put into a new note of its own. Several pieces selected at once (hold Alt while you select) go into one new note, in their order. By default nothing is left behind, no link either, and you stay where you are. Undo puts the text back; the new note stays.
 
 - **On a phone**, add the command to the mobile toolbar (Settings → Toolbar) and tap that icon with text selected.
-- **Settings.** Under **Pull thread** in Yarn's settings you can choose to open the new note instead of staying, to have the new note remember its source (a `pulled-from` property, or a "Pulled from" link under the text), to leave a link to the new note where the text was, to carry the old note's tags over, and to keep chosen properties of the old note, such as its `created` date, on the new note.
-- **Templater.** If Templater is installed, the new note starts from the template named under **Pull thread → Template** in Yarn's settings, or else from the folder template set in Templater, and the pulled text goes at the end.
+- **Settings.** Under **Pull thread** in Atelier's settings you can choose to open the new note instead of staying, to have the new note remember its source (a `pulled-from` property, or a "Pulled from" link under the text), to leave a link to the new note where the text was, to carry the old note's tags over, and to keep chosen properties of the old note, such as its `created` date, on the new note.
+- **Templater.** If Templater is installed, the new note starts from the template named under **Pull thread → Template** in Atelier's settings, or else from the folder template set in Templater, and the pulled text goes at the end.
 
 ## Weaves
 
 A weave arranges the notes that one note links to. It is meant for a workspace note, such as a story note that links to all of its scene notes.
 
-- **Open one.** Run **Yarn: Weave this note** from the command palette, or choose **Open as weave** in a note's file menu. On a phone the weave replaces the note and Back returns to it; on desktop it opens in a new tab.
+- **Open one.** Run **Atelier: Weave this note** from the command palette, or choose **Open as weave** in a note's file menu. On a phone the weave replaces the note and Back returns to it; on desktop it opens in a new tab.
 - **From the file list.** A note that holds a weave has a small weave icon at the end of its row in Obsidian's file list. The icon opens the weave; the rest of the row still opens the note.
 - **Scenes and the thread.** Each scene has a middle lane, the thread, that holds its beats in order. Drag a note to move it. On a touch screen, drag by the dotted grip on a card's left edge, or press and hold the card.
 - **Side lanes.** Drop a note left or right of a beat to tie it to that beat. It travels with the beat. Lanes can be added, removed and renamed under **Options**. The eye button at the top right hides the side lanes to save room on a phone, without removing their notes; a thread note with hidden side notes shows a small coloured tab on that edge. Each weave remembers whether its side lanes are hidden.
 - **Loose strip and basket.** Each scene has a strip for notes that belong to no particular beat. The basket holds notes that are not placed yet. Tap the basket's or a strip's name to close or open it; closing hides its notes. In settings, **Open basket and loose strips show** picks all their notes or one row that scrolls sideways. **Basket**, under **Options** or in settings, says where it is: in the page above the scenes, or kept in view while they scroll, as a full-width bar at the top or bottom or as a column on the right. A phone has no room on the right, so there a **Basket** button beside the weave's name opens it in the lower half of the screen; you can also drop a note on that button.
 - **Scene timeline.** Along the bottom, every scene with a dash for each note on its thread; the dashes of the notes on screen are lit. Click a scene to go to it (a collapsed one opens), or a dash to go to that note. While you carry a note, drop it on a scene there to put it at the end of its thread, or hold it there a moment and the view goes to that scene. A phone shows the scene you are on; tap it for the list. Turn it off with **Show the scene timeline** in **Options**.
 - **Collapsed scenes and empty lanes.** A collapsed scene lists the titles of its thread in grey; tap one to open the scene at that note. A side lane with no notes in a scene shrinks to a thin strip, and opens when you carry a note to it. Tap the strip to rename the lane.
-- **Find a note.** The magnifying glass next to the weave's name (or Ctrl/Cmd+F, or **Yarn: Find a note in this weave**) searches the weave's notes by title and by what they say, and shows where each one sits. Pick one and the weave opens whatever hides it (a collapsed scene, a closed loose strip or basket, hidden side lanes), scrolls it to the middle of the view and lights it up, ready to drag.
+- **Find a note.** The magnifying glass next to the weave's name (or Ctrl/Cmd+F, or **Atelier: Find a note in this weave**) searches the weave's notes by title and by what they say, and shows where each one sits. Pick one and the weave opens whatever hides it (a collapsed scene, a closed loose strip or basket, hidden side lanes), scrolls it to the middle of the view and lights it up, ready to drag.
 - **Snip a note (desktop).** Right-click a note and choose **Snip** to take it out of the weave: its `[[links]]` are removed from the weave's note, every one that points to it (with or without an alias). The note itself is not deleted. A line left with nothing but the link, such as `- [[Note]]`, goes too. **Undo** puts the links and the note's place back.
 - **Hide a note (desktop).** Right-click a note and choose **Hide** to take it off the board while keeping its place and its link in the weave's note (the weave block marks it `(hidden)`). Hiding a thread note hides its row, side notes included. **Undo** brings it back. To get a hidden note back, choose **Show hidden notes** in the right-click menu or under **Options** (this also works on a phone): hidden notes then show faded, each with an **Unhide** button, until you hide them again or reopen the weave. **Find a note** also finds hidden notes and shows them.
 - **Scenes.** Use the arrow in a scene's header to collapse it; the weave remembers collapsed scenes in the note. Drag the grip in a scene's header to move the scene; every scene folds while one is carried and opens again on drop.
@@ -92,7 +102,7 @@ The weave always holds exactly the notes its note links to:
 - Rename or move a linked note and it keeps its place in the weave.
 - Links inside code blocks, embeds (`![[...]]`) and links to files that are not notes are ignored.
 
-The first time you weave a note, Yarn follows the shape the note already has. Links under a heading, or on a line like `Scene 2: [[A]], [[B]]`, become that scene's thread in the same order. Other links go to the basket.
+The first time you weave a note, Atelier follows the shape the note already has. Links under a heading, or on a line like `Scene 2: [[A]], [[B]]`, become that scene's thread in the same order. Other links go to the basket.
 
 ### Where a weave is stored
 
@@ -114,6 +124,18 @@ right: Texture
 ````
 
 Lines starting with `-` are beats, indented lines are side notes with their lane in brackets, and lines starting with `~` are loose notes. In reading view and live preview the block shows as an **Open weave** card. You can also type an empty `weave` block into a note yourself to give it a weave.
+
+## Looms
+
+A Loom is a whole story in one note, on a page made for writing. The page is cut into notes with a thin line between them, and each note can have a title and a colour. It is made for the desktop.
+
+- **Start one.** Run **Atelier: Bring a Word document into a Loom** to choose a `.docx` file or paste a text, and choose whether a note begins at every paragraph or only at headings. **Atelier: New Loom** gives an empty page, and **Open as Loom** in a note's file menu opens a note you have. A note made as a Loom has a small icon in Obsidian's file list that opens it.
+- **Write.** Ctrl+Enter splits the note at the cursor, Backspace at the start of a note joins it to the one above, and Alt+Up and Alt+Down move it. With the mouse, point at the line between two notes to add one or join them, and drag a note by its dotted grip. Ctrl+Z takes back any of it.
+- **Titles, Peek and Full.** Titles shows a card for each note, Peek the first lines, Full the page. Drag notes and scenes in the first two. **Set aside** in a note's menu keeps it at the foot of the note, out of the story and out of the Word document.
+- **Options.** Any font on your computer, text size, page width, line spacing, indent, and what the cards show of a note's length.
+- **Export to Word.** Writes a `.docx` file with the scenes as headings.
+
+The note itself is the story: one line for each paragraph, a heading for each scene, and a hidden comment (`%% note: Title %%`) where a note begins. It stays readable without the plugin.
 
 ## Floating window (desktop)
 
@@ -145,7 +167,7 @@ To release by hand, run the Release workflow from the repository's Actions tab.
 1. Download `yarn.zip` (or the three files `main.js`, `manifest.json` and `styles.css` from this repo).
 2. On your phone, open your vault folder with a file manager and go to `.obsidian/plugins/`. Hidden folders must be visible to see `.obsidian`. Create a folder called `yarn` there. If you installed the earlier "Jotboard" version, delete `.obsidian/plugins/jotboard/`.
 3. Put `main.js`, `manifest.json` and `styles.css` inside `.obsidian/plugins/yarn/`.
-4. In Obsidian, go to **Settings → Community plugins**. Turn off Restricted mode if it's on, tap the refresh icon, and enable **Yarn**.
+4. In Obsidian, go to **Settings → Community plugins**. Turn off Restricted mode if it's on, tap the refresh icon, and enable **Atelier**.
 5. Restart Obsidian, and the board will be your home screen.
 
 If your vault syncs from a computer (Syncthing, Obsidian Sync with plugin syncing on, etc.), you can do steps 2–3 on the computer instead.

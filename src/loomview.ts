@@ -105,6 +105,14 @@ export class LoomView extends TextFileView {
 		if ((state as { focus?: boolean } | null)?.focus) this.loom?.focus();
 	}
 
+	/** The title of a new Loom stands ready to be written over. */
+	nameIt(): void {
+		const v = this.loom?.page.view, at = v?.state.doc.toString().indexOf("\n# ") ?? -1;
+		if (!v || at < 0) return;
+		v.dispatch({ selection: { anchor: at + 3, head: v.state.doc.lineAt(at + 1).to } });
+		v.focus();
+	}
+
 	private look(): LoomLook {
 		return { ...LOOM_LOOK, ...this.plugin.settings.loom, ...local<number>(this.app, SIZE) };
 	}

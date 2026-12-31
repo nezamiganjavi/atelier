@@ -144,6 +144,24 @@ export function tidy(runs: Run[]): Run[] {
 	return out;
 }
 
+const LETTER = /[\p{L}\p{N}]/u;
+/** Runs whose formats begin and end with letters wherever a letter stands right outside them. */
+function narrower(runs: Run[]): Run[] {
+	const flat = runs.flatMap((r) => Array.from(r.text, (c) => ({ text: c, f: r.f })));
+	for (const bit of [B, I, S, H]) {
+		for (let i = 0; i < flat.length; ) {
+			if (!(flat[i].f & bit)) { i++; continue; }
+			let j = i;
+			while (j < flat.length && flat[j].f & bit) j++;
+			let a = i, b = j;
+			if (a && !SPACE.test(flat[a - 1].text)) while (a < b && !LETTER.test(flat[a].text)) flat[a++].f &= ~bit;
+			if (b < flat.length && !SPACE.test(flat[b].text)) while (b > a && !LETTER.test(flat[b - 1].text)) flat[--b].f &= ~bit;
+			i = j;
+		}
+	}
+	return tidy(flat);
+}
+
 /** Text as it has to be written so that it is read as itself. */
 export function escapeText(t: string, starts: boolean): string {
 	let s = t.replace(/\\(?=[\\*_~=<%#\-+>.`[\]()|!{}$^&"':;/?@,)])|\\$/g, "\\\\").replace(/\*/g, "\\*").replace(/_/g, (m, i: number) => (i > 0 && i + 1 < t.length && WORD.test(t[i - 1]) && WORD.test(t[i + 1]) ? m : "\\_"));
@@ -197,6 +215,12 @@ export function toMarkdown(runs: Run[], starts = true): string {
 	for (const it of ["*", "_"]) {
 		const s = write(t, it, starts);
 		if (same(toRuns(s), t)) return s;
+	}
+	// a format can't begin or end with a comma, a dash or the like against a letter: that sign goes without it
+	const slim = narrower(t);
+	for (const it of ["*", "_"]) {
+		const s = write(slim, it, starts);
+		if (same(toRuns(s), slim)) return s;
 	}
 	// formats that begin or end inside a word can be beyond Markdown: give up the least of them first
 	for (const drop of [H, S, I, B, I | B, I | B | S | H, I | B | S | H | U]) {

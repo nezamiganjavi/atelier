@@ -140,7 +140,7 @@ export class FloatWindow {
 		const f: Float = { box: c, leaf, doc: c.doc, win: c.win, native, bar: this.buildBar(c.doc), off: () => {} };
 		this.float = f;
 		this.data.leaf = (leaf as unknown as { id: string }).id;
-		if (!native) new Notice("Yarn could not reach the window itself, so it will not stay on top.");
+		if (!native) new Notice("Atelier could not reach the window itself, so it will not stay on top.");
 		else {
 			native.setMinimumSize(260, 180);
 			const b = native.getBounds();
@@ -264,7 +264,7 @@ export class FloatWindow {
 		} catch {
 			/* not a key Electron knows */
 		}
-		new Notice(`Yarn could not use ${key}: another app has it, or it is not a shortcut with Ctrl or Alt in it.`);
+		new Notice(`Atelier could not use ${key}: another app has it, or it is not a shortcut with Ctrl or Alt in it.`);
 		return false;
 	}
 	private unbindKey(): void {

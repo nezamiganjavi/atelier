@@ -32,7 +32,7 @@ export class NoteSheet {
 			sheet.listen();
 			return sheet;
 		} catch (e) {
-			console.error("Yarn: could not open a note over the weave", e);
+			console.error("Atelier: could not open a note over the weave", e);
 			sheet?.remove();
 			return null;
 		}
