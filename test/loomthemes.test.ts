@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Text } from "@codemirror/state";
-import { chance, themeEdit, themeIn } from "../src/loomthemes";
+import { Smear, chance, lay, layRows, paintOf, themeEdit, themeIn, touches } from "../src/loomthemes";
 import { toChanges } from "../src/loommodel";
 import { ChangeSet } from "@codemirror/state";
 
@@ -34,4 +34,32 @@ test("paint falls the same way each time, and evenly", () => {
 	const all = Array.from({ length: 4000 }, (_, i) => chance(i % 50, Math.floor(i / 50), 1));
 	assert.ok(all.every((x) => x >= 0 && x < 1));
 	assert.ok(Math.abs(all.reduce((a, b) => a + b, 0) / 4000 - 0.5) < 0.03);
+});
+
+const bit = (width: number, side: Smear["side"], edge = false): Smear => ({ src: "", width, height: 100, paint: [10, 20, width - 10, 80], side, edge });
+test("paint in the margins lies on nothing", () => {
+	const all = [bit(200, "left"), bit(260, "left", true), bit(150, "right"), bit(300, "right", true)];
+	let laid = 0;
+	for (let i = 0; i < 600; i++) {
+		const width = 1200 + 40 * (i % 30), room = (width - 1038) / 2, right = i % 2 === 1;
+		const taken = Array.from({ length: 5 }, (_, k) => ({ left: right ? width - room : room - 180, right: right ? width : room, top: 700 * chance(i, k), bottom: 700 * chance(i, k) + 34 }));
+		const got = lay(all, right, room, width, 100, 900, taken, [], i);
+		if (!got) continue;
+		laid++;
+		const p = paintOf(got);
+		assert.ok(!taken.some((t) => touches(p, t)));
+		assert.ok(p.bottom < 900 && (right ? p.left >= width - room + 21 : p.right <= room - 21), JSON.stringify([p, room, width]));
+		if (got.smear.edge) assert.ok(right ? p.right >= width - 1 : p.left <= 1);
+	}
+	assert.ok(laid > 250);
+});
+test("paint in Titles stays right of the last cards, in half of the rows", () => {
+	const loose = [bit(150, "any"), bit(220, "any", true), bit(400, "any", true)], foot = { ...bit(430, "any", true), height: 300, paint: [0, 40, 430, 250] as Smear["paint"] };
+	for (let i = 0; i < 300; i++) {
+		const rows = Array.from({ length: 3 + (i % 9) }, (_, k) => { const end = 400 + 1300 * chance(i, k); return { top: 90 + k * 140, bottom: 200 + k * 140, end, widest: chance(i, k, 1) < 0.3 ? 1700 : end }; });
+		const got = layRows({ loose, foot }, 1750, rows, rows[rows.length - 1].bottom + 30), big = got.filter((l) => l.smear === foot);
+		assert.ok(big.length <= 1 && got.length - big.length <= Math.ceil((rows.length + 2) / 2));
+		for (const l of got) for (const r of rows) assert.ok(!touches(paintOf(l), { left: 0, right: r.end, top: r.top, bottom: r.bottom }, 0));
+		for (const l of big) for (const r of rows) if (r.widest > r.end) assert.ok(paintOf(l).top >= r.top || r.top > paintOf(l).bottom);
+	}
 });

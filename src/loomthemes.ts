@@ -5,15 +5,15 @@ import { LineEdit } from "./loommodel";
 
 /** A piece of paint that lies on the page beside the paper, sizes in pixels as they are meant to be seen. */
 export interface Smear {
-	light: string;
-	/** Another picture for dark mode, where the light one won't do. */
-	dark?: string;
+	src: string;
 	width: number;
 	height: number;
+	/** The part of the picture that has paint in it: left, top, right, bottom. */
+	paint: [number, number, number, number];
 	/** Which margin it was painted for, or either. */
 	side: "left" | "right" | "any";
-	/** How far from the window's edge: below zero, and it runs out over it. */
-	edge: number;
+	/** Cut by the window's edge, so that is where it has to lie. */
+	edge: boolean;
 }
 export interface LoomTheme {
 	/** What the note says: never change it. */
@@ -22,15 +22,16 @@ export interface LoomTheme {
 	/** What the picture is. */
 	by: string;
 	tile: { light: string; dark: string };
-	/** The picture behind the first page, as wide as the window, and the shape its lower edge has. */
-	open?: { light: string; dark?: string; edge?: string; ratio: number };
-	/** The page itself, a small piece that repeats. */
-	ground?: { light: string; dark: string; size: number };
-	/** Beside the paper, and beside the cards of Titles. */
+	/** The picture behind the first page. How it lies there, and how it is dimmed in the dark, is said in styles.css. */
+	open?: string;
+	/** The page itself, a piece of 512 pixels that repeats. */
+	ground?: { light: string; dark: string };
+	/** Beside the paper, and beside the cards of Titles; and one big one for the foot of Titles. */
 	smears: Smear[];
 	loose: Smear[];
-	/** The strokes a coloured note has on the timeline, a few of each to take turns. */
-	strokes: Record<string, string[]>;
+	foot?: Smear;
+	/** The strokes a coloured note has on the timeline: one picture with a row for each colour, and some shapes side by side. */
+	lines?: { src: string; colors: string[]; shapes: number };
 }
 
 /** The property of a note that says which theme its Loom has. */
@@ -82,4 +83,72 @@ export function chance(...at: number[]): number {
 	n = Math.imul(n ^ (n >>> 15), 2246822507);
 	n = Math.imul(n ^ (n >>> 13), 3266489909);
 	return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+export interface Box { left: number; top: number; right: number; bottom: number }
+export interface Laid { smear: Smear; left: number; top: number; scale: number }
+/** What is kept free round titles, comments, cards and the paper. */
+const CALM = 22;
+const wide = (s: Smear) => s.paint[2] - s.paint[0], high = (s: Smear) => s.paint[3] - s.paint[1];
+const laid = (smear: Smear, x: number, y: number, scale = 1): Laid => ({ smear, left: Math.round(x - smear.paint[0] * scale), top: Math.round(y - smear.paint[1] * scale), scale });
+export const paintOf = ({ smear: { paint: p }, left, top, scale: k }: Laid): Box => ({ left: left + p[0] * k, top: top + p[1] * k, right: left + p[2] * k, bottom: top + p[3] * k });
+export const touches = (a: Box, b: Box, calm = CALM): boolean => a.left < b.right + calm && a.right > b.left - calm && a.top < b.bottom + calm && a.bottom > b.top - calm;
+
+/** How a piece lies across a margin. Room: from the window's edge to the paper. */
+export function across(s: Smear, right: boolean, room: number, width: number, lean: number): { x: number; scale: number } | null {
+	const scale = room < 240 ? 0.7 : 1, w = wide(s) * scale;
+	if (w * (s.edge ? 0.6 : 1) + 2 * CALM > room) return null;
+	if (s.edge) return { x: right ? Math.max(width - w, width - room + CALM) : Math.min(0, room - CALM - w), scale };
+	return { x: (right ? width - room : 0) + CALM + Math.max(0, room - w - 2 * CALM) * lean, scale };
+}
+/** Find a piece for one margin, at a height or a little below it, clear of what stands there. */
+export function lay(all: Smear[], right: boolean, room: number, width: number, y: number, end: number, taken: Box[], not: Smear[], ...at: number[]): Laid | null {
+	const fits = all.filter((s) => s.side !== (right ? "left" : "right") && across(s, right, room, width, 0)), fresh = fits.filter((s) => !not.includes(s));
+	const list = fresh.length ? fresh : fits, from = Math.floor(chance(...at, 1) * list.length), lean = chance(...at, 2);
+	for (let step = 0; step < 6; step++)
+		for (let k = 0; k < list.length; k++) {
+			const s = list[(from + k) % list.length], a = across(s, right, room, width, lean)!, got = laid(s, a.x, y + step * 70, a.scale), box = paintOf(got);
+			if (box.bottom < end && !taken.some((t) => touches(box, t))) return got;
+		}
+	return null;
+}
+/** Titles: end is the right of a scene's last card, top and bottom are that card's. Paint in the room after a scene's last card, for half of the scenes at most, and a big patch once, at the foot. */
+export function layRows(theme: Pick<LoomTheme, "loose" | "foot">, width: number, rows: { top: number; bottom: number; end: number; widest: number }[], floor: number): Laid[] {
+	const out: Laid[] = [], big = theme.foot;
+	let last = rows.length;
+	if (big) {
+		let foot = last;
+		for (let i = last - 1; i >= 0 && width - rows[i].end >= wide(big) + 60; i--) {
+			foot = i;
+			if (width - rows[i].widest < wide(big) + 60) break; // only its last line leaves room
+		}
+		if (foot < last && floor - rows[foot].top >= high(big) + 20) {
+			const top = Math.max(rows[foot].top + 10, floor - high(big) - 40), first = rows.findIndex((r) => r.bottom + 16 > top);
+			out.push(laid(big, width - wide(big), top));
+			if (first >= 0) last = first;
+		}
+	}
+	for (let i = 0, k = 0, done = 0; i < last; i++) {
+		if (done >= (i + 2) / 2) continue;
+		const room = width - rows[i].end, n = theme.loose.length;
+		for (let j = 0; j < n; j++) {
+			const s = theme.loose[(k + j) % n], w = wide(s);
+			if (w + (s.edge ? CALM : 2 * CALM) > room) continue;
+			out.push(laid(s, s.edge ? width - w : rows[i].end + CALM + (room - w - 2 * CALM) * 0.38, (rows[i].top + rows[i].bottom - high(s)) / 2 + (i % 2 ? 6 : -8)));
+			k = (k + j + 1) % n;
+			done++;
+			break;
+		}
+	}
+	return out;
+}
+/** Hang a piece of paint in the page, or move it. */
+export function hang(into: HTMLElement, l: Laid, el?: HTMLElement | null): HTMLElement {
+	if (!el) (el = into.createDiv({ cls: "lm-smear" })).style.backgroundImage = `url(${address(l.smear.src)})`;
+	const at = [l.left, l.top, l.smear.width * l.scale, l.smear.height * l.scale].map(Math.round).join();
+	if (el.dataset.at === at) return el;
+	el.dataset.at = at;
+	const [left, top, width, height] = at.split(",").map((n) => n + "px");
+	Object.assign(el.style, { left, top, width, height });
+	return el;
 }

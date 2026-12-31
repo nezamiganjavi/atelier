@@ -7,7 +7,7 @@ import { standardKeymap, history, historyKeymap, isolateHistory, redo, redoDepth
 import { B, COMMENT, I, Inline, Run, U, commentOf, escapeStart, plainText, readInline, shownAt, sourceAt, toMarkdown, toRuns } from "./loominline";
 import { ASIDE, LineEdit, Move, Story, addNote, headingOf, isOrnament, joinNote, linesOf, markOf, moveNote, noteAt, readStory, setTitle, splitAt, toChanges } from "./loommodel";
 import { Thread, numbersIn, paint, readComment, readThreads, renumber, stamp, takeMarks, threadLines } from "./loomcomments";
-import { Smear, address, chance, themeEdit } from "./loomthemes";
+import { Box as Area, Laid, Smear, across, chance, hang, lay, paintOf, themeEdit, touches } from "./loomthemes";
 import { Para, Source, lineOf, readHtml, readPlain } from "./docx";
 
 export type At = [number, number];
@@ -981,7 +981,7 @@ interface Shot {
 	sel: number | null;
 	/** Beside the heading under the mouse: the way to work on that scene alone. */
 	knife: { top: number; left: number; scene: number } | null;
-	smears: { key: string; n: number; top: number; right: boolean; scale: number }[];
+	smears: { key: string; at: Laid }[];
 	left: number;
 	width: number;
 	narrow: boolean;
@@ -996,7 +996,7 @@ const PAD = 90;
 class Margins implements PluginValue {
 	private paint: HTMLElement;
 	/** Which piece of paint lies where: once it has been put somewhere, it stays with the words beside it. */
-	private laid = new Map<string, { pos: number; dy: number; n: number; right: boolean; el: HTMLElement | null }>();
+	private laid = new Map<string, { pos: number; dy: number; smear: Smear; right: boolean; lean: number; el: HTMLElement | null }>();
 	private under: HTMLElement;
 	private over: HTMLElement;
 	private hover: { y: number } | null = null;
@@ -1153,57 +1153,57 @@ class Margins implements PluginValue {
 		return shot;
 	}
 
-	/** The paint that lies beside the part of the page in sight: about one or two pieces to a screen. */
+	/** The paint that lies beside the part of the page in sight: one or two pieces to a screen. */
 	private readSmears(view: EditorView, shot: Shot, base: number, a: number, z: number, lone: number): void {
-		const all = this.host.smears, sc = view.scrollDOM, { state } = view, { doc } = state, story = state.field(storyField), STEP = 620;
-		const rooms = [lone < 0 ? shot.left : 0, sc.clientWidth - shot.left - shot.width], high = sc.clientHeight;
-		if (!all.length || shot.narrow || Math.max(...rooms) < 150) return;
-		const sides = [all.map((s, n) => ({ s, n })).filter((x) => x.s.side !== "right"), all.map((s, n) => ({ s, n })).filter((x) => x.s.side !== "left")];
-		const free = lone < 0 ? this.host.pictureEnd : 0;
+		const all = this.host.smears, sc = view.scrollDOM, { doc } = view.state, story = view.state.field(storyField), STEP = 800;
+		const width = sc.clientWidth, right = shot.left + shot.width, rooms = [lone < 0 ? shot.left : 0, width - right];
+		if (!all.length || shot.narrow) return;
+		const at = (pos: number) => base + view.lineBlockAt(Math.min(pos, doc.length)).top;
+		// the names and comments that are drawn just now
+		const names: Area[] = shot.tabs.filter((t) => t.title || t.color).map((t) => {
+			const el = this.tabs.get(t.key), w = el?.offsetWidth || Math.min(300, 40 + 10 * t.title.length);
+			return { left: shot.left - w, right: shot.left, top: t.top, bottom: t.top + (el?.offsetHeight || 34) };
+		});
+		const says: Area[] = shot.says.map((s) => ({ left: right, right: width, top: s.top, bottom: s.top + (this.says.get(s.id)?.offsetHeight ?? 90) }));
+		const drawn = [at(view.viewport.from), at(view.viewport.to)], free = lone < 0 ? this.host.pictureEnd : 0;
 		story.scenes.forEach((s, si) => {
 			if (s.to - 1 < a || s.from > z || (lone >= 0 && si !== lone)) return;
-			const from = base + view.lineBlockAt(doc.line(s.from + 1).from).top, to = base + view.lineBlockAt(doc.line(Math.max(s.from, s.to - 1) + 1).from).bottom;
-			// only what is a screen away or less
-			for (let j = Math.max(0, Math.floor((sc.scrollTop - high - from) / STEP) - 1); from + j * STEP < Math.min(to, sc.scrollTop + 2 * high); j++) {
+			const first = doc.line(s.from + 1).from, last = doc.line(Math.max(s.from + 1, s.to)), from = at(first), to = base + view.lineBlockAt(last.from).bottom;
+			for (let j = Math.max(0, Math.floor((drawn[0] - from) / STEP) - 1); from + j * STEP < Math.min(to, drawn[1]); j++) {
 				const key = si + ":" + j;
 				let m = this.laid.get(key);
-				if (m && (m.pos < doc.line(s.from + 1).from || m.pos > doc.line(Math.max(s.from + 1, s.to)).to)) m.el?.remove(), this.laid.delete(key), (m = undefined); // its scene has moved
+				if (m && (m.pos < first || m.pos > last.to)) m.el?.remove(), this.laid.delete(key), (m = undefined); // its scene has moved
 				if (!m) {
-					let right = chance(si, j, 1) < (rooms[0] < 240 ? 1 : 0.62), y = from + (j + 0.15 + 0.7 * chance(si, j, 2)) * STEP;
-					if (rooms[+right] < 150) right = !right;
-					if (rooms[+right] < 150) continue;
-					let list = sides[+right];
-					if (!list.length) continue;
-					let one = list[Math.floor(chance(si, j, 3) * list.length)];
-					// never the same one twice in a row on that side
-					if (list.length > 1 && [...this.laid.values()].some((o) => o.right === right && o.n === one.n && Math.abs(base + view.lineBlockAt(Math.min(o.pos, doc.length)).top + o.dy - y) < 2 * high)) one = list[(list.indexOf(one) + 1) % list.length];
-					if (!right) {
-						// not where a note's title stands
-						const names = s.notes.filter((n) => n.title || n.color).map((n) => base + view.lineBlockAt(doc.line(Math.min(n.from, doc.lines - 1) + 1).from).top);
-						const clear = (t: number) => names.every((v) => v > t + one.s.height + 12 || v + 60 < t);
-						let k = 0;
-						while (k < 6 && !clear(y)) k++, (y += 70);
-						if (!clear(y)) continue;
+					const y = from + (j + 0.1 + 0.35 * chance(si, j, 2)) * STEP;
+					// (not yet: what stands there isn't known)
+					if (y < drawn[0] || y > drawn[1] - 500 && drawn[1] < base + view.contentHeight - 600) continue;
+					if (y < free) continue;
+					const near = [...this.laid.values()].filter((o) => Math.abs(at(o.pos) + o.dy - y) < 2600).map((o) => o.smear), one = chance(si, j, 1) < 0.56;
+					for (const side of [one, !one]) {
+						const got = lay(all, side, rooms[+side], width, y, to - 10, side ? says : names, near, si, j);
+						if (!got) continue;
+						const block = view.lineBlockAtHeight(Math.max(0, got.top - base));
+						this.laid.set(key, (m = { pos: block.from, dy: got.top - base - block.top, smear: got.smear, right: side, lean: chance(si, j, 2), el: null }));
+						break;
 					}
-					if (y < free || y + one.s.height > to + 60) continue;
-					const block = view.lineBlockAtHeight(Math.max(0, y - base));
-					this.laid.set(key, (m = { pos: block.from, dy: y - base - block.top, n: one.n, right, el: null }));
+					if (!m) continue;
 				}
-				if (all[m.n]) shot.smears.push({ key, n: m.n, top: base + view.lineBlockAt(Math.min(m.pos, doc.length)).top + m.dy, right: m.right, scale: Math.min(1, rooms[+m.right] / 330) });
+				const x = across(m.smear, m.right, rooms[+m.right], width, m.lean);
+				if (!x) continue;
+				const lies: Laid = { smear: m.smear, left: Math.round(x.x - m.smear.paint[0] * x.scale), top: Math.round(at(m.pos) + m.dy), scale: x.scale };
+				// a title written there since then goes first
+				if (!m.right && names.some((n) => touches(paintOf(lies), n, 4))) continue;
+				shot.smears.push({ key, at: lies });
 			}
 		});
 	}
 	private writeSmears(shot: Shot): void {
-		const seen = new Set<string>(), all = this.host.smears;
-		for (const x of shot.smears) {
-			const m = this.laid.get(x.key), s = all[x.n];
-			if (!m || !s) continue;
-			seen.add(x.key);
-			if (!m.el) (m.el = this.paint.createDiv({ cls: "lm-smear" })).setCssProps({ "--by-day": `url(${address(s.light)})`, "--by-night": `url(${address(s.dark ?? s.light)})` });
-			const css = `top:${Math.round(x.top)}px;${x.right ? "right" : "left"}:${Math.round(s.edge * x.scale)}px;width:${Math.round(s.width * x.scale)}px;height:${Math.round(s.height * x.scale)}px`;
-			if (m.el.dataset.at === css) continue;
-			m.el.dataset.at = css;
-			for (const p of css.split(";")) m.el.style.setProperty(p.split(":")[0], p.split(":")[1]);
+		const seen = new Set<string>();
+		for (const { key, at } of shot.smears) {
+			const m = this.laid.get(key);
+			if (!m) continue;
+			seen.add(key);
+			m.el = hang(this.paint, at, m.el);
 		}
 		this.laid.forEach((m, k) => seen.has(k) || (m.el?.remove(), (m.el = null)));
 	}

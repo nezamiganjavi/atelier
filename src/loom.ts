@@ -3,7 +3,7 @@
 import { At, CommentsShown, LoomPage, SCALPEL, Spot, nameOf } from "./loompage";
 import { LOOM_COLORS, LineEdit, LoomNote, LoomScene, Move, addNote, addScene, countWords, cutAtHeadings, cutAtParagraphs, isOrnament, joinNote, joinScene, linesOf, moveNote, moveScene, removeNote, renameScene, setAside, setTitle } from "./loommodel";
 import { escapeText, plainText } from "./loominline";
-import { LoomTheme, Smear, address, chance, themeIn } from "./loomthemes";
+import { Box, LoomTheme, Smear, address, chance, hang, lay, layRows, themeIn } from "./loomthemes";
 import { LOOM_THEMES } from "./themes";
 
 export type LoomMode = "titles" | "peek" | "full";
@@ -214,10 +214,7 @@ export class Loom {
 		this.root.toggleClass("has-picture", !!(open || url));
 		this.hero.style.backgroundImage = url && !open ? `url(${JSON.stringify(url)})` : "";
 		this.hero.empty();
-		if (open) {
-			const i = this.hero.createEl("i");
-			i.setCssProps({ "--by-day": `url(${address(open.light)})`, "--by-night": `url(${address(open.dark ?? open.light)})`, "--edge": open.edge ? `url(${address(open.edge)})` : "none" });
-		}
+		if (open) this.hero.createEl("i").style.backgroundImage = `url(${address(open)})`;
 		this.scrolled();
 	}
 	/** Give the page the look the note asks for. A theme this version doesn't know leaves it as it is everywhere else. */
@@ -228,7 +225,8 @@ export class Loom {
 		if (theme) this.root.dataset.story = theme.id;
 		else delete this.root.dataset.story;
 		const g = theme?.ground;
-		this.root.setCssProps({ "--ground-l": g ? `url(${address(g.light)})` : "", "--ground-d": g ? `url(${address(g.dark)})` : "", "--ground-size": g ? g.size + "px" : "" });
+		const { lines } = theme ?? {};
+		this.root.setCssProps({ "--lines": lines ? `url(${address(lines.src)}) ` : "", "--lines-size": lines ? `${lines.shapes * 100}% ${lines.colors.length * 100}%` : "", "--ground-l": g ? `url(${address(g.light)})` : "", "--ground-d": g ? `url(${address(g.dark)})` : "" });
 		this.setPicture(this.host.picture);
 		this.measureHero();
 		this.page.repaint();
@@ -237,7 +235,7 @@ export class Loom {
 		this.draw();
 	}
 	private measureHero(): void {
-		this.heroEnd = this.theme?.open ? this.hero.offsetHeight : 0;
+		this.heroEnd = this.theme?.open ? this.hero.offsetHeight : 0; // (the top of it may lie above the page)
 	}
 	focus(): void {
 		if (this.mode === "full") this.page.view.focus();
@@ -877,38 +875,36 @@ export class Loom {
 	/** Paint on the page round the cards, where nothing else is. */
 	private paintCards(): void {
 		this.cards.querySelector(".lm-paint")?.remove();
-		const all = this.mode === "titles" ? this.theme?.loose : this.theme?.smears;
-		if (!all?.length || this.mode === "full") return;
-		const box = this.cards.getBoundingClientRect(), down = this.cards.scrollTop - box.top, wide = this.cards.clientWidth, layer = createDiv({ cls: "lm-paint" });
-		const put = (s: Smear, x: number, y: number, k: number) => {
-			const el = layer.createDiv({ cls: "lm-smear" });
-			el.setCssProps({ "--by-day": `url(${address(s.light)})`, "--by-night": `url(${address(s.dark ?? s.light)})` });
-			el.style.cssText += `;left:${Math.round(x)}px;top:${Math.round(y)}px;width:${Math.round(s.width * k)}px;height:${Math.round(s.height * k)}px`;
-		};
-		let last = -1;
-		const next = (fits: (s: Smear) => boolean, ...at: number[]): Smear | null => {
-			const list = all.map((s, i) => ({ s, i })).filter((x) => fits(x.s) && (all.length < 2 || x.i !== last));
-			const got = list[Math.floor(chance(...at) * list.length)];
-			if (got) last = got.i;
-			return got?.s ?? null;
+		const { theme } = this;
+		if (!theme || this.mode === "full") return;
+		const box = this.cards.getBoundingClientRect(), width = this.cards.clientWidth, layer = createDiv({ cls: "lm-paint" });
+		const place = (el: Element): Box => {
+			const b = el.getBoundingClientRect(), top = this.cards.scrollTop - box.top;
+			return { left: b.left - box.left, right: b.right - box.left, top: b.top + top, bottom: b.bottom + top };
 		};
 		if (this.mode === "titles") {
-			this.cards.querySelectorAll<HTMLElement>(".lm-row").forEach((row, i) => {
-				const cards = row.querySelectorAll(".lm-card"), end = cards[cards.length - 1]?.getBoundingClientRect(), r = row.getBoundingClientRect();
-				if (chance(i, 5) > 0.55) return;
-				const x = end ? end.right - box.left + 70 : 0, room = wide - x;
-				const s = end && room > 150 ? next((o) => o.width * 0.75 <= room + Math.max(0, -o.edge) && o.height < r.height + 60, i, 6) : null;
-				if (!s) return;
-				const k = Math.min(1, (room + Math.max(0, -s.edge)) / s.width);
-				put(s, wide - s.edge - s.width * k - (s.edge > 0 ? chance(i, 7) * (room - s.width * k) : 0), (end?.top ?? r.top) + down + ((end?.height ?? 0) - s.height * k) / 2 + (chance(i, 8) - 0.5) * 30, k);
+			const rows: { top: number; bottom: number; end: number; widest: number }[] = [];
+			this.cards.querySelectorAll(".lm-row").forEach((row) => {
+				const cards = row.querySelectorAll(".lm-card"), end = cards[cards.length - 1], b = place(end ?? row);
+				rows.push({ top: b.top, bottom: b.bottom, end: end ? b.right : width, widest: Math.max(...Array.from(cards, (c) => place(c).right)) });
 			});
+			const foot = rows.length ? rows[rows.length - 1].bottom + 30 : 0;
+			for (const l of layRows(theme, width, rows, foot)) hang(layer, l);
 		} else {
-			const sheet = this.cards.querySelector(".lm-peek")?.getBoundingClientRect(), side = sheet ? sheet.left - box.left : 0;
-			if (side > 150)
-				for (let y = 120, j = 0; y < this.cards.scrollHeight - 300; y += 620, j++) {
-					const right = chance(j, 9) < 0.6, s = next((o) => o.side !== (right ? "left" : "right"), j, 10), k = Math.min(1, side / 330);
-					if (s) put(s, right ? wide - (s.edge + s.width) * k : s.edge * k, y + chance(j, 11) * 380, k);
+			const used: Smear[] = [];
+			this.cards.querySelectorAll(".lm-peek").forEach((sheet, si) => {
+				const b = place(sheet), taken = Array.from(sheet.querySelectorAll(".lm-tab, .lm-badge, .lm-scene-name"), place);
+				for (let y = b.top + 60 + 260 * chance(si, 21), j = 0; y < b.bottom - 80; y += 620 + 360 * chance(si, j, 22), j++) {
+					const one = chance(si, j, 23) < 0.56;
+					for (const right of [one, !one]) {
+						const got = lay(theme.smears, right, right ? width - b.right : b.left, width, y, b.bottom, taken, used.slice(-3), si, j);
+						if (!got) continue;
+						used.push(got.smear);
+						hang(layer, got);
+						break;
+					}
 				}
+			});
 		}
 		this.cards.prepend(layer);
 	}
@@ -936,8 +932,11 @@ export class Loom {
 					u.dataset.n = String(ni);
 					u.style.width = Math.max(least, Math.round(words[si][ni] * k)) + "px";
 					if (n.color) u.dataset.color = n.color;
-					const own = n.color && this.theme?.strokes[n.color];
-					if (own) u.addClass("is-paint"), u.style.setProperty("--v", `url(${address(own[(si * 3 + ni) % own.length])})`);
+					const own = this.theme?.lines, y = own && n.color ? own.colors.indexOf(n.color) : -1;
+					if (own && y >= 0) {
+						u.addClass("is-paint");
+						u.setCssProps({ "--shape": (100 * ((si + ni) % own.shapes)) / (own.shapes - 1) + "%", "--row": (100 * y) / (own.colors.length - 1) + "%" });
+					}
 					u.setAttribute("aria-label", nameOf(doc, n).text);
 				});
 			el.addEventListener("click", (e) => {
