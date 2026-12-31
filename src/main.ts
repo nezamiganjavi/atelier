@@ -2085,8 +2085,7 @@ class YarnSettingTab extends PluginSettingTab {
 						await save(false);
 						this.plugin.forEachView((view) => view.board?.retag());
 					});
-				t.inputEl.rows = 4;
-				t.inputEl.style.width = "100%";
+				t.inputEl.addClass("yarn-label-names");
 			});
 
 		new Setting(containerEl)
