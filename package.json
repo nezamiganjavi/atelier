@@ -4,6 +4,7 @@
   "description": "Card-based home view for Obsidian (mobile-first)",
   "main": "main.js",
   "scripts": {
+    "test": "node test/run.mjs",
     "dev": "node esbuild.config.mjs",
     "build": "tsc && node esbuild.config.mjs production",
     "harness": "node esbuild.config.mjs production --harness"
@@ -20,6 +21,9 @@
   },
   "homepage": "https://github.com/nezamiganjavi/yarn#readme",
   "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
     "@types/node": "^26.6.6",
     "builtin-modules": "^5.5.0",
     "esbuild": "^0.28.2",

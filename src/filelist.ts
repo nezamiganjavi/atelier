@@ -14,7 +14,8 @@ export class FileListWeaves {
 	private weaves = new Set<TFile>();
 	private app: App;
 
-	constructor(private plugin: Plugin, private icon: string, private open: (file: TFile) => void) {
+	/** `kind.known` tells from what Obsidian has already read of a note; without it, the note's text is asked. */
+	constructor(private plugin: Plugin, private icon: string, private open: (file: TFile) => void, private kind: { name: string; label: string; known?: (f: TFile) => boolean } = { name: "weave", label: "Open weave" }) {
 		this.app = plugin.app;
 	}
 
@@ -22,7 +23,7 @@ export class FileListWeaves {
 	attach(): void {
 		const { plugin, app } = this;
 		const mark = debounce(() => this.mark(), 50);
-		plugin.registerEvent(app.metadataCache.on("changed", (f, text) => this.note(f, !!findBlock(text)) && mark()));
+		plugin.registerEvent(app.metadataCache.on("changed", (f, text) => this.note(f, this.kind.known ? this.kind.known(f) : !!findBlock(text)) && mark()));
 		plugin.registerEvent(app.vault.on("delete", (f) => f instanceof TFile && this.note(f, false)));
 		plugin.registerEvent(app.vault.on("rename", mark));
 		plugin.registerEvent(app.workspace.on("layout-change", mark)); // the file list may have been opened again
@@ -45,6 +46,10 @@ export class FileListWeaves {
 	/** Find the vault's weaves. Only notes that Obsidian knows to have a code block are read. */
 	private async scan(): Promise<void> {
 		for (const f of this.app.vault.getMarkdownFiles()) {
+			if (this.kind.known) {
+				if (this.kind.known(f)) this.weaves.add(f);
+				continue;
+			}
 			if (!this.app.metadataCache.getFileCache(f)?.sections?.some((s) => s.type === "code")) continue;
 			try {
 				if (findBlock(await this.app.vault.cachedRead(f))) this.weaves.add(f);
@@ -62,7 +67,7 @@ export class FileListWeaves {
 			for (const path in rows) {
 				const row = rows[path]?.selfEl;
 				if (!row) continue;
-				const there = row.querySelector(":scope > ." + MARK);
+				const there = row.querySelector(`:scope > .${MARK}[data-kind="${this.kind.name}"]`);
 				if (!paths.has(path)) there?.remove();
 				else if (!there) this.addButton(row);
 			}
@@ -70,7 +75,7 @@ export class FileListWeaves {
 	}
 
 	private addButton(row: HTMLElement): void {
-		const btn = row.createDiv({ cls: MARK, attr: { role: "button", "aria-label": "Open weave" } });
+		const btn = row.createDiv({ cls: MARK, attr: { role: "button", "aria-label": this.kind.label, "data-kind": this.kind.name } });
 		setIcon(btn, this.icon);
 		const open = (e: MouseEvent) => {
 			if (e.button > 1) return; // the right button opens the note's menu

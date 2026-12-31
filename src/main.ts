@@ -41,6 +41,8 @@ import { attachFeel, openFrom } from "./feel";
 import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, relinkBlock, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
 import { NotePicker, TaggedPicker } from "./pickers";
 import { PAINTINGS, ofTheDay } from "./pictures";
+import { LOOM_ICON, LOOM_KEY, LOOM_VIEW, LoomImport, LoomView, makeLoom } from "./loomview";
+import type { LoomLook } from "./loom";
 
 export const VIEW_TYPE = "yarn-view";
 export const WEAVE_VIEW = "yarn-weave";
@@ -150,6 +152,8 @@ interface YarnSettings {
 	weave: WeaveUi;
 	/** Per note path: which scenes are folded and which loose strips are minimized. */
 	weaveFlags: Record<string, Record<string, boolean>>;
+	/** How the page of a Loom looks, on every device. */
+	loom: Partial<LoomLook>;
 }
 
 /** The Default theme's board: roomier cards that fill the width, and the row of tags. */
@@ -188,6 +192,7 @@ const DEFAULTS: YarnSettings = {
 	floatKey: "Ctrl+Shift+Y",
 	weave: { skin: "snap", form: "snap", carry: "seam", density: "peek", loosePos: "bottom", looseDefaultMin: false, basketPin: "off", timeline: true, trayRows: "full", showNumbers: true, width: "narrow", defLeft: "Keep in mind", defThread: "Thread", defRight: "Texture" },
 	weaveFlags: {},
+	loom: {},
 };
 
 
@@ -277,6 +282,42 @@ export default class YarnPlugin extends Plugin {
 				return true;
 			},
 		});
+		// Looms: a story written in one note.
+		this.registerView(LOOM_VIEW, (leaf) => new LoomView(leaf, this));
+		this.addCommand({
+			id: "open-loom",
+			name: "Open this note as a Loom",
+			icon: LOOM_ICON,
+			checkCallback: (checking) => {
+				const f = this.app.workspace.getActiveFile();
+				if (!f || f.extension !== "md" || this.app.workspace.getActiveViewOfType(LoomView)) return false;
+				if (!checking) void this.openLoom(f);
+				return true;
+			},
+		});
+		this.addCommand({ id: "import-loom", name: "Bring a Word document into a Loom", icon: "file-text", callback: () => new LoomImport(this.app, (f) => void this.openLoom(f)).open() });
+		this.addCommand({
+			id: "new-loom",
+			name: "New Loom",
+			icon: "file-plus-2",
+			callback: async () => void this.openLoom(await makeLoom(this.app, "Untitled story", "# Untitled story\n")),
+		});
+		this.addCommand({
+			id: "export-loom",
+			name: "Export this Loom to Word",
+			icon: "share",
+			checkCallback: (checking) => {
+				const v = this.app.workspace.getActiveViewOfType(LoomView);
+				if (!v?.loom) return false;
+				if (!checking) void v.exportWord();
+				return true;
+			},
+		});
+		this.registerEvent(
+			this.app.workspace.on("file-menu", (menu, f) => {
+				if (f instanceof TFile && f.extension === "md") menu.addItem((i) => i.setTitle("Open as Loom").setIcon(LOOM_ICON).onClick(() => void this.openLoom(f)));
+			}),
+		);
 		if (Platform.isDesktopApp) this.floating = new FloatWindow(this);
 		this.registerMarkdownCodeBlockProcessor("weave", (src, elm, ctx) => this.renderWeaveEmbed(src, elm, ctx));
 		this.addCommand({
@@ -377,6 +418,7 @@ export default class YarnPlugin extends Plugin {
 			this.registerEvent(this.app.workspace.on("layout-change", () => this.updateChrome()));
 			this.nativePlus.attach();
 			new FileListWeaves(this, WEAVE_ICON, (f) => void this.openWeave(f)).attach();
+			new FileListWeaves(this, LOOM_ICON, (f) => void this.openLoom(f), { name: "loom", label: "Open Loom", known: (f) => this.app.metadataCache.getFileCache(f)?.frontmatter?.[LOOM_KEY] === true }).attach();
 			if (Platform.isMobile) {
 				const showSync = () => this.forEachView((v) => v.board?.updateSync());
 				for (const ref of watchSyncStatus(this.app, showSync)) this.registerEvent(ref);
@@ -424,7 +466,7 @@ export default class YarnPlugin extends Plugin {
 	/** Hide Obsidian's header and bottom bar only while a Yarn board or a weave is the active tab. */
 	updateChrome(): void {
 		const ws = this.app.workspace;
-		const active = ws.getActiveViewOfType(YarnView) ?? this.activeWeave();
+		const active = ws.getActiveViewOfType(YarnView) ?? this.activeWeave() ?? ws.getActiveViewOfType(LoomView);
 		const hide = !!active && this.settings.hideChrome;
 		document.body.classList.toggle(CHROME_CLASS, hide);
 		document.body.classList.toggle(BARE_CLASS, hide || (this.settings.hideChrome && !Platform.isMobile));
@@ -439,6 +481,10 @@ export default class YarnPlugin extends Plugin {
 			v.weave?.setNativeFoot(this.nativeFoot());
 			this.liftFab(v);
 			v.weave?.syncFull();
+		});
+		this.forEachLoom((v) => {
+			v.loom?.syncFull();
+			v.loom?.lift();
 		});
 		this.nativePlus.refresh();
 		this.applyTheme();
@@ -465,6 +511,7 @@ export default class YarnPlugin extends Plugin {
 	applyTheme(): void {
 		this.forEachView((v) => v.syncTheme(this.settings.globalTheme));
 		this.forEachWeave((v) => v.syncTheme());
+		this.forEachLoom((v) => v.syncTheme());
 	}
 
 	/** The theme's colours live in CSS variables scoped to this element. */
@@ -648,6 +695,7 @@ export default class YarnPlugin extends Plugin {
 	private liftFabs(): void {
 		this.forEachView((v) => v.contentEl.offsetHeight && v.board?.updateInsets());
 		this.forEachWeave((v) => this.liftFab(v));
+		this.forEachLoom((v) => v.loom?.lift());
 	}
 	/** A weave in a background tab has no size to go by, and keeps what it had. */
 	private liftFab(v: WeaveView): void {
@@ -663,6 +711,12 @@ export default class YarnPlugin extends Plugin {
 	forEachWeave(fn: (v: WeaveView) => void): void {
 		for (const leaf of this.app.workspace.getLeavesOfType(WEAVE_VIEW)) {
 			if (leaf.view instanceof WeaveView) fn(leaf.view);
+		}
+	}
+
+	forEachLoom(fn: (v: LoomView) => void): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(LOOM_VIEW)) {
+			if (leaf.view instanceof LoomView) fn(leaf.view);
 		}
 	}
 
@@ -791,6 +845,21 @@ export default class YarnPlugin extends Plugin {
 		if (!leaf) {
 			leaf = Platform.isMobile ? ws.getLeaf(false) : ws.getLeaf("tab");
 			await leaf.setViewState({ type: WEAVE_VIEW, active: true, state: { file: file.path } });
+		}
+		await ws.revealLeaf(leaf);
+		ws.setActiveLeaf(leaf, { focus: true });
+	}
+
+	async openLoom(file: TFile): Promise<void> {
+		const ws = this.app.workspace;
+		if (findBlock(await this.app.vault.read(file))) {
+			new Notice("This note holds a Weave, so it can’t also be a Loom.");
+			return;
+		}
+		let leaf: WorkspaceLeaf | null = ws.getLeavesOfType(LOOM_VIEW).find((l) => l.getViewState().state?.file === file.path) ?? null;
+		if (!leaf) {
+			leaf = Platform.isMobile ? ws.getLeaf(false) : ws.getLeaf("tab");
+			await leaf.setViewState({ type: LOOM_VIEW, active: true, state: { file: file.path } });
 		}
 		await ws.revealLeaf(leaf);
 		ws.setActiveLeaf(leaf, { focus: true });
@@ -1056,16 +1125,19 @@ export default class YarnPlugin extends Plugin {
 		return out;
 	}
 
-	/** Today's picture for above the pinned notes. A folder that is gone or empty gives way to Yarn's own. */
-	panelPicture(): string | null {
+	/** The writer's own pictures for above the pinned notes: none in the list where Yarn's paintings are meant, null for no picture. */
+	ownPictures(): string[] | null {
 		const from = this.settings.pinPicture;
 		if (from === "none" || (Platform.isPhone && !this.settings.pictureOnPhone)) return null;
-		if (from.startsWith("folder:")) {
-			const dir = this.app.vault.getAbstractFileByPath(from.slice(7) || "/");
-			const own = dir instanceof TFolder ? dir.children.filter((f): f is TFile => f instanceof TFile && IMAGE_EXT.has(f.extension.toLowerCase())) : [];
-			if (own.length) return this.app.vault.getResourcePath(ofTheDay(own.sort((a, b) => (a.path < b.path ? -1 : 1))));
-		}
-		return ofTheDay(PAINTINGS);
+		if (!from.startsWith("folder:")) return [];
+		const dir = this.app.vault.getAbstractFileByPath(from.slice(7) || "/");
+		const own = dir instanceof TFolder ? dir.children.filter((f): f is TFile => f instanceof TFile && IMAGE_EXT.has(f.extension.toLowerCase())) : [];
+		return own.sort((a, b) => (a.path < b.path ? -1 : 1)).map((f) => this.app.vault.getResourcePath(f));
+	}
+	/** Today's picture for above the pinned notes. A folder that is gone or empty gives way to Yarn's own. */
+	panelPicture(): string | null {
+		const own = this.ownPictures();
+		return own && ofTheDay(own.length ? own : PAINTINGS);
 	}
 
 	resolveImage(link: string, sourceId: string): string | null {
