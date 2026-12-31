@@ -192,6 +192,12 @@ export class Loom {
 	}
 	private key(e: KeyboardEvent): void {
 		const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+		if (e.key === "Escape" && this.pop) {
+			e.preventDefault();
+			this.pop.close();
+			this.focus();
+			return;
+		}
 		if ((e.target as HTMLElement).closest("input, [contenteditable=plaintext-only]")) return;
 		if (mod && k === "f") {
 			e.preventDefault();
@@ -203,7 +209,7 @@ export class Loom {
 			if (k === "y" || e.shiftKey) this.page.redo();
 			else this.page.undo();
 			this.changed();
-		} else if (e.key === "Escape" && this.pop) this.pop.close();
+		}
 	}
 
 	// --- what is drawn when ---

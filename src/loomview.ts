@@ -1,5 +1,5 @@
 // Where a Loom meets Obsidian: the tab it is shown in, how it is saved, bringing in a Word document and writing one.
-import { App, Menu, Modal, Notice, Platform, Setting, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon } from "obsidian";
+import { App, Menu, Modal, Modifier, Notice, Platform, Scope, Setting, TFile, TextFileView, WorkspaceLeaf, normalizePath, setIcon } from "obsidian";
 import { LOOM_LOOK, Loom, LoomLook, LoomMode, MenuItem } from "./loom";
 import { Cut, Source, hasGaps, readDocx, readHtml, readPlain, spacedOut, toLoom, writeDocx } from "./docx";
 import { countWords, readLines } from "./loommodel";
@@ -52,6 +52,14 @@ export class LoomView extends TextFileView {
 
 	constructor(leaf: WorkspaceLeaf, private plugin: LoomPlugin) {
 		super(leaf);
+		// Obsidian would take some of the page's own keys for itself (Ctrl+Enter opens a link): here they go to the page
+		this.scope = new Scope(this.app.scope);
+		const own: [Modifier[], string[]][] = [
+			[["Mod"], ["Enter", "Backspace", "Delete", "ArrowLeft", "ArrowRight", "Home", "End", "a", "b", "i", "u", "f", "z", "y"]],
+			[["Mod", "Shift"], ["z", "ArrowLeft", "ArrowRight", "Home", "End"]],
+			[["Alt"], ["ArrowUp", "ArrowDown"]],
+		];
+		for (const [mods, keys] of own) for (const k of keys) this.scope.register(mods, k, () => undefined);
 	}
 	getViewType(): string {
 		return LOOM_VIEW;
@@ -62,8 +70,9 @@ export class LoomView extends TextFileView {
 	getDisplayText(): string {
 		return this.file ? this.file.basename : "Loom";
 	}
-	canAcceptExtension(ext: string): boolean {
-		return ext === "md";
+	/** No: or every note opened in this tab, from the file list or a link, would be shown as a Loom. */
+	canAcceptExtension(): boolean {
+		return false;
 	}
 
 	getViewData(): string {

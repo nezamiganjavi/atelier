@@ -3,7 +3,7 @@
 // text that can be undone.
 import { Annotation, ChangeSpec, EditorSelection, EditorState, Extension, Prec, RangeSetBuilder, StateEffect, StateField, Text, Transaction, TransactionSpec, findClusterBreak } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, PluginValue, ViewPlugin, ViewUpdate, WidgetType, keymap } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, isolateHistory, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
+import { standardKeymap, history, historyKeymap, isolateHistory, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { B, I, Inline, Run, U, escapeStart, plainText, readInline, shownAt, sourceAt, toMarkdown, toRuns } from "./loominline";
 import { ASIDE, LineEdit, Move, Story, addNote, headingOf, isOrnament, joinNote, linesOf, markOf, moveNote, noteAt, readStory, setTitle, splitAt, toChanges } from "./loommodel";
 import { lineOf, readHtml, readPlain } from "./docx";
@@ -698,6 +698,8 @@ class Margins implements PluginValue {
 		this.over.className = "lm-over";
 		s.prepend(this.under);
 		s.append(this.over);
+		// what stands in the margins doesn't take the cursor out of the text
+		this.over.addEventListener("mousedown", (e) => (e.target as HTMLElement).isContentEditable || e.preventDefault());
 		this.pill = this.over.createDiv({ cls: "lm-pill" });
 		this.splitter = this.button(this.over, "lm-split", "separator-horizontal", "Split here", () => split(this.view));
 		this.grip = this.over.createDiv({ cls: "lm-grip", attr: { "aria-label": "Drag to move this note" } });
@@ -865,6 +867,22 @@ class Margins implements PluginValue {
 			el.remove();
 			this.tabs.delete(k);
 		});
+		// a title over two lines is as wide as its lines, not as the margin
+		const fresh: [HTMLElement, string][] = [];
+		for (const t of shot.tabs) {
+			const el = this.tabs.get(t.key)!, fit = [el.textContent, el.style.maxWidth, t.inside, this.view.defaultLineHeight].join();
+			if (this.editing?.el === el || el.dataset.fit === fit) continue;
+			el.dataset.fit = fit;
+			el.style.width = "";
+			if (!t.inside && t.title) fresh.push([el, ""]);
+		}
+		for (const f of fresh) {
+			const r = document.createRange();
+			r.selectNodeContents(f[0]);
+			const box = r.getBoundingClientRect(), cs = getComputedStyle(f[0]);
+			if (box.height > 1.5 * parseFloat(cs.lineHeight)) f[1] = Math.ceil(box.width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)) + 1 + "px";
+		}
+		for (const [el, w] of fresh) el.style.width = w;
 		const p = shot.pill;
 		this.pill.toggleClass("is-on", !!p);
 		this.slot.toggleClass("is-on", shot.slot !== null || !!(p && p.join));
@@ -912,6 +930,7 @@ class Margins implements PluginValue {
 		const tab = (el as unknown as { tab: Tab }).tab;
 		this.editing = { el, pos: tab.pos, tab };
 		el.textContent = tab.title;
+		el.style.width = el.dataset.fit = "";
 		el.removeClass("is-none");
 		el.addClass("is-editing");
 		el.contentEditable = "plaintext-only";
@@ -1048,7 +1067,7 @@ export class LoomPage {
 		const extensions: Extension[] = [
 			keeper, pending, storyField, nameField.init(() => name), dressField, foundField, letters, keys, clipboard,
 			history({ newGroupDelay: 400 }),
-			keymap.of([...historyKeymap, ...defaultKeymap]),
+			keymap.of([...historyKeymap, ...standardKeymap]),
 			this.margins,
 			EditorView.lineWrapping,
 			EditorView.contentAttributes.of({ spellcheck: String(this.spell), autocorrect: "on", autocapitalize: "on" }),
@@ -1068,7 +1087,7 @@ export class LoomPage {
 					const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
 					const at = pos === null ? null : noteAt(v.state.field(storyField), v.state.doc.lineAt(pos).number - 1);
 					host.menu(e, at && at[1] >= 0 ? at : null, "text");
-					return true;
+					return false; // not prevented: only then does Electron tell of the misspelt word
 				},
 				mousedown: (e, v) => {
 					const seam = (e.target as HTMLElement).closest?.(".lm-seam.is-hollow");
