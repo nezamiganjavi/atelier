@@ -44,6 +44,7 @@ import { PAINTINGS, ofTheDay } from "./pictures";
 import { LOOM_ICON, LOOM_ICON_SVG, LOOM_KEY, LOOM_VIEW, LoomImport, LoomRecut, LoomView, makeLoom } from "./loomview";
 import type { LoomLook } from "./loom";
 import { SCALPEL, SCALPEL_SVG } from "./loompage";
+import { forgetAddresses } from "./loomthemes";
 
 export const VIEW_TYPE = "yarn-view";
 export const WEAVE_VIEW = "yarn-weave";
@@ -479,6 +480,7 @@ export default class YarnPlugin extends Plugin {
 
 	onunload(): void {
 		this.floating?.destroy();
+		forgetAddresses();
 		this.forEachWeave((v) => v.sheet?.close());
 		this.nativePlus.detach();
 		this.reclaimTopSpace(null);

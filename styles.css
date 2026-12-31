@@ -3680,6 +3680,39 @@ body.yarn-bare .workspace-leaf-content[data-type="yarn-loom"] > .view-header { d
 .lm-colours { display: grid; grid-template-columns: repeat(6, 26px); gap: 9px; padding: 14px; border-radius: 15px; } .lm-root .lm-dot { width: 26px; height: 26px; border-radius: 50%; background: var(--yd-n, transparent); } .lm-dot:not([data-color]) { box-shadow: inset 0 0 0 1.5px var(--yd-box) !important; } .lm-dot.is-on { box-shadow: 0 0 0 2px var(--yd-sheet), 0 0 0 4px var(--yd-accent) !important; }
 .lm-undo { margin-left: 12px; }
 
+/* A story's own look: its colours stand here, its pictures are in src/themes. What is on this page is for every such look. */
+.lm-paint { position: absolute; z-index: -1; top: 0; left: 0; width: 100%; height: 0; pointer-events: none; } .lm-smear { position: absolute; background: var(--by-day) 0 0/100% 100% no-repeat; } .theme-dark .lm-smear { background-image: var(--by-night); }
+.lm-root[data-story] .lm-cards { z-index: 0; } .lm-root[data-story] :is(.lm-page .cm-scroller, .lm-cards) { background: var(--ground-l) 0 0/var(--ground-size) local, var(--yd-page) local; } .theme-dark .lm-root[data-story] :is(.lm-page .cm-scroller, .lm-cards) { background-image: var(--ground-d), none; }
+.lm-root[data-story] .lm-hero { height: auto; aspect-ratio: var(--open, 1.6); overflow: hidden; } .lm-hero > i { position: absolute; inset: 0; background: var(--by-day) 0 0/100% 100% no-repeat; -webkit-mask: var(--edge) 0 0/100% 100% no-repeat; mask: var(--edge) 0 0/100% 100% no-repeat; } .theme-dark .lm-hero > i { background-image: var(--by-night); } .theme-dark .lm-root[data-story] .lm-hero { filter: none; } .theme-dark .lm-root[data-story] .lm-hero::after { display: none; }
+.lm-root[data-story] .lm-by { display: block; margin: 10px 0 0 2px; font-size: .54em; letter-spacing: -.012em; }
+.lm-root[data-story] .lm-tool:not(.lm-knife) { border-radius: 8px; background: color-mix(in srgb, var(--yd-page) 82%, transparent); }
+.lm-scene u.is-paint::before { inset: 0 0 auto; height: 11px; border-radius: 0; background: var(--v) 0 0/100% 100% no-repeat !important; }
+.lm-themes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 14px; margin: 0 4px 4px; } .lm-root .lm-theme { display: block; min-width: 0; text-align: start; border-radius: 11px; } .lm-theme > i { display: block; position: relative; overflow: hidden; height: 98px; margin-bottom: 9px; border-radius: 11px; background: var(--by-day) center/cover; box-shadow: inset 0 0 0 1px var(--yd-line); } .theme-dark .lm-theme > i { background-image: var(--by-night); }
+.lm-theme.is-on > i { outline: 3px solid var(--yd-link); outline-offset: 2px; } .lm-theme b { display: block; font: 500 16px/1.2 var(--yd-title); letter-spacing: -.005em; } .lm-theme small { display: block; margin-top: 3px; font-size: 13px; line-height: 1.3; color: var(--yd-mute); }
+.theme-light .lm-theme > .is-plain { background: #eeedf5; } .theme-dark .lm-theme > .is-plain { background: #111019; } .lm-theme em { position: absolute; inset: 0 0 auto; height: 52%; background: center/cover; } .theme-dark .lm-theme em { filter: brightness(.62); } .lm-theme s { position: absolute; inset: 30% 14% 0 22%; padding: 11px 12px; border-radius: 4px 4px 0 0; background: #fff; text-decoration: none; } .theme-dark .lm-theme s { background: #232134; } .lm-theme s u { display: block; height: 3px; margin-bottom: 5px; border-radius: 2px; background: #c9cbdd; text-decoration: none; } .theme-dark .lm-theme s u { background: #565172; } .lm-theme s u:first-child { height: 6px; margin-bottom: 8px; background: #5b5f86; } .theme-dark .lm-theme s u:first-child { background: #a7a2c4; }
+
+.lm-root[data-story] .lm-say:not(.is-dot) { background: var(--lm-paper); box-shadow: var(--yd-shadow); } .lm-root[data-story] .lm-say.is-lit:not(.is-dot) { box-shadow: var(--yd-raise); }
+.lm-root[data-story] .lm-opt input[type="range"] { background: linear-gradient(90deg, var(--yd-link) var(--at, 50%), var(--yd-seg) 0); }
+
+/* A Portrait of Lalka by Milād: primed canvas, paint on it, neutral charcoal in the dark */
+.lm-root.yd-scope[data-story="lalka"] {
+	--yd-page: #eaeeed; --yd-card: #fff; --yd-panel: #dde6e3; --yd-sheet: #fff; --yd-flat: #f4f7f6; --yd-seg: #cfdcdc; --yd-seg-on: #fff;
+	--yd-ink: #14302b; --yd-body: #1d322d; --yd-mute: #516a66; --yd-done: #6d827e; --yd-line: rgba(16, 60, 54, .12); --yd-hover: rgba(16, 60, 54, .06); --yd-grip: #7c918d;
+	--yd-accent: #d8321c; --yd-link: #0b6b4a; --yd-tint: #d3e6dc; --yd-on-tint: #0b3f31;
+	--yd-shadow: 0 1px 2px rgba(16, 50, 60, .05), 0 4px 14px -6px rgba(16, 50, 60, .14); --yd-raise: 0 1px 2px rgba(16, 50, 60, .07), 0 10px 26px -8px rgba(16, 50, 60, .28); --yd-float: 0 2px 6px rgba(16, 50, 44, .1), 0 22px 44px -8px rgba(16, 50, 44, .36);
+	--lm-paper: #fff; --lm-edge: #f4f7f6; --lm-ink: #1d322d; --lm-seam: rgba(16, 60, 54, .25); --lm-now: #fff; --lm-faint: #7a8e8c; --lm-dash: #8ba6a2; --lm-hit: #ffe59a;
+	--lm-lay: 0 1px 2px rgba(16, 50, 44, .07), 0 8px 24px -4px rgba(16, 50, 44, .14); --lm-up: 0 0 0 1px rgba(16, 50, 44, .05), 0 5px 20px -3px rgba(16, 50, 44, .2);
+}
+[data-story="lalka"] .lm-c { background: #d9eadd; box-shadow: 0 1.5px 0 #5fa98a; } [data-story="lalka"] .lm-c.is-lit { background: #c2dfca; } .theme-dark [data-story="lalka"] .lm-c { background: #3a4236; box-shadow: 0 1.5px 0 #92b17f; } .theme-dark [data-story="lalka"] .lm-c.is-lit { background: #4a5544; }
+.theme-dark .lm-root.yd-scope[data-story="lalka"] {
+	--yd-page: #181918; --yd-card: #262726; --yd-panel: #1f201f; --yd-sheet: #2c2c2b; --yd-flat: #1a1b1a; --yd-seg: #242524; --yd-seg-on: #434441;
+	--yd-ink: #f0efeb; --yd-body: #dbdad5; --yd-mute: #a09f9a; --yd-done: #85847f; --yd-line: rgba(255, 252, 240, .085); --yd-hover: rgba(255, 252, 240, .065); --yd-grip: #7a7975;
+	--yd-accent: #ff6a48; --yd-link: #a9cf9f; --yd-tint: #353533; --yd-on-tint: #f3f2ec;
+	--yd-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 16px -8px rgba(0, 0, 0, .5); --yd-raise: 0 2px 4px rgba(0, 0, 0, .3), 0 14px 30px -8px rgba(0, 0, 0, .7); --yd-float: 0 2px 6px rgba(0, 0, 0, .35), 0 20px 50px -8px rgba(0, 0, 0, .8);
+	--lm-paper: #262726; --lm-edge: #1f201f; --lm-ink: #dbdad5; --lm-seam: rgba(255, 252, 240, .18); --lm-now: #2e2e2d; --lm-faint: #7a7975; --lm-dash: #74746f; --lm-hit: #6d5a1c;
+	--lm-lay: 0 8px 24px -6px rgba(0, 0, 0, .6); --lm-up: inset 0 0 0 1px rgba(255, 252, 240, .09), 0 8px 26px -4px rgba(0, 0, 0, .6);
+}
+
 /* Surgery: one scene alone, its notes as small cards beside it, and the sentences around it */
 .lm-root .lm-knife { gap: 7px; align-items: center; height: 34px; min-width: 0; padding: 0 13px 0 10px; border-radius: 11px; font: 500 14.5px/1 var(--yd-ui) !important; letter-spacing: 0; white-space: nowrap; background: var(--yd-tint) !important; color: var(--yd-on-tint); } .lm-root .lm-knife .lm-ic { color: var(--yd-link); } .lm-root .lm-knife .lm-ic svg { width: 18px; height: 18px; } .lm-root .lm-knife:hover { box-shadow: var(--yd-shadow); }
 .lm-over > .lm-knife { display: none; transform: translateY(-50%); } .lm-over > .lm-knife.is-on { display: flex; }

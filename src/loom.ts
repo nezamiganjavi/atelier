@@ -3,6 +3,8 @@
 import { At, CommentsShown, LoomPage, SCALPEL, Spot, nameOf } from "./loompage";
 import { LOOM_COLORS, LineEdit, LoomNote, LoomScene, Move, addNote, addScene, countWords, cutAtHeadings, cutAtParagraphs, isOrnament, joinNote, joinScene, linesOf, moveNote, moveScene, removeNote, renameScene, setAside, setTitle } from "./loommodel";
 import { escapeText, plainText } from "./loominline";
+import { LoomTheme, Smear, address, chance, themeIn } from "./loomthemes";
+import { LOOM_THEMES } from "./themes";
 
 export type LoomMode = "titles" | "peek" | "full";
 export interface LoomLook {
@@ -67,6 +69,9 @@ export class Loom {
 	private cards: HTMLElement;
 	private line: HTMLElement;
 	private hero: HTMLElement;
+	/** The look this story has of its own. */
+	private theme: LoomTheme | null = null;
+	private heroEnd = 0;
 	private findBar: HTMLElement;
 	private count!: HTMLElement;
 	private title!: HTMLElement;
@@ -119,6 +124,12 @@ export class Loom {
 					return me.hasMini;
 				},
 				surgery: (si) => this.surgery(si),
+				get smears() {
+					return me.theme?.smears ?? [];
+				},
+				get pictureEnd() {
+					return me.heroEnd;
+				},
 				menu: (e, at, where) => this.noteMenu(e, at, where === "text"),
 			},
 			host.spellcheck,
@@ -132,6 +143,7 @@ export class Loom {
 		this.root.addEventListener("keydown", (e) => this.key(e), sig);
 		this.seen = new ResizeObserver(() => {
 			this.restyle();
+			this.paintCards();
 			this.thumb(true);
 			this.lift();
 		});
@@ -154,6 +166,7 @@ export class Loom {
 		if (this.lone >= 0) this.whole();
 		this.page.open(text, this.name);
 		this.drawn = "";
+		this.dressUp();
 		this.setMode(this.host.mode);
 		const { line } = this.host;
 		if (line > 0 && line < this.page.doc.lines) window.requestAnimationFrame(() => this.page.goTo(line, this.mode === "full"));
@@ -196,9 +209,35 @@ export class Loom {
 		this.draw();
 	}
 	setPicture(url: string | null): void {
-		this.root.toggleClass("has-picture", !!url);
-		this.hero.style.backgroundImage = url ? `url(${JSON.stringify(url)})` : "";
+		this.host.picture = url;
+		const open = this.theme?.open;
+		this.root.toggleClass("has-picture", !!(open || url));
+		this.hero.style.backgroundImage = url && !open ? `url(${JSON.stringify(url)})` : "";
+		this.hero.empty();
+		if (open) {
+			const i = this.hero.createEl("i");
+			i.setCssProps({ "--by-day": `url(${address(open.light)})`, "--by-night": `url(${address(open.dark ?? open.light)})`, "--edge": open.edge ? `url(${address(open.edge)})` : "none" });
+		}
 		this.scrolled();
+	}
+	/** Give the page the look the note asks for. A theme this version doesn't know leaves it as it is everywhere else. */
+	private dressUp(): void {
+		const id = themeIn(this.page.doc), theme = LOOM_THEMES.find((t) => t.id === id) ?? null;
+		if (theme === this.theme) return;
+		this.theme = theme;
+		if (theme) this.root.dataset.story = theme.id;
+		else delete this.root.dataset.story;
+		const g = theme?.ground;
+		this.root.setCssProps({ "--ground-l": g ? `url(${address(g.light)})` : "", "--ground-d": g ? `url(${address(g.dark)})` : "", "--ground-size": g ? g.size + "px" : "" });
+		this.setPicture(this.host.picture);
+		this.measureHero();
+		this.page.repaint();
+		this.lined = null;
+		this.drawn = "";
+		this.draw();
+	}
+	private measureHero(): void {
+		this.heroEnd = this.theme?.open ? this.hero.offsetHeight : 0;
 	}
 	focus(): void {
 		if (this.mode === "full") this.page.view.focus();
@@ -255,9 +294,10 @@ export class Loom {
 		this.pageEl.toggleClass("has-mini", this.hasMini);
 		this.root.toggleClass("has-mini", this.hasMini);
 		this.root.toggleClass("is-small", this.root.clientWidth < 620);
+		this.measureHero();
 	}
 	private scrolled(): void {
-		const top = this.lone < 0 && this.mode === "full" && this.page?.view.scrollDOM.scrollTop < 330 && this.root.hasClass("has-picture");
+		const top = this.lone < 0 && this.mode === "full" && this.page?.view.scrollDOM.scrollTop < Math.max(330, this.heroEnd - 260) && this.root.hasClass("has-picture");
 		this.bar.toggleClass("on-picture", !!top);
 		if (this.lone >= 0 && this.past !== this.page.headOut(this.lone, this.page.room.top)) this.head();
 	}
@@ -787,6 +827,7 @@ export class Loom {
 	private changed(): void {
 		if (!this.page) return;
 		this.undoBtn.toggleClass("is-off", !this.page.canUndo);
+		this.dressUp();
 		// (undoing something elsewhere in the story goes there)
 		if (this.lone >= 0 && this.page.alone !== this.lone) {
 			this.lone = this.page.alone;
@@ -829,8 +870,47 @@ export class Loom {
 		this.cards.empty();
 		if (this.mode === "titles") this.drawTitles(words);
 		else this.drawPeek();
+		this.paintCards();
 		this.cards.scrollTop = top;
 		this.dim();
+	}
+	/** Paint on the page round the cards, where nothing else is. */
+	private paintCards(): void {
+		this.cards.querySelector(".lm-paint")?.remove();
+		const all = this.mode === "titles" ? this.theme?.loose : this.theme?.smears;
+		if (!all?.length || this.mode === "full") return;
+		const box = this.cards.getBoundingClientRect(), down = this.cards.scrollTop - box.top, wide = this.cards.clientWidth, layer = createDiv({ cls: "lm-paint" });
+		const put = (s: Smear, x: number, y: number, k: number) => {
+			const el = layer.createDiv({ cls: "lm-smear" });
+			el.setCssProps({ "--by-day": `url(${address(s.light)})`, "--by-night": `url(${address(s.dark ?? s.light)})` });
+			el.style.cssText += `;left:${Math.round(x)}px;top:${Math.round(y)}px;width:${Math.round(s.width * k)}px;height:${Math.round(s.height * k)}px`;
+		};
+		let last = -1;
+		const next = (fits: (s: Smear) => boolean, ...at: number[]): Smear | null => {
+			const list = all.map((s, i) => ({ s, i })).filter((x) => fits(x.s) && (all.length < 2 || x.i !== last));
+			const got = list[Math.floor(chance(...at) * list.length)];
+			if (got) last = got.i;
+			return got?.s ?? null;
+		};
+		if (this.mode === "titles") {
+			this.cards.querySelectorAll<HTMLElement>(".lm-row").forEach((row, i) => {
+				const cards = row.querySelectorAll(".lm-card"), end = cards[cards.length - 1]?.getBoundingClientRect(), r = row.getBoundingClientRect();
+				if (chance(i, 5) > 0.55) return;
+				const x = end ? end.right - box.left + 70 : 0, room = wide - x;
+				const s = end && room > 150 ? next((o) => o.width * 0.75 <= room + Math.max(0, -o.edge) && o.height < r.height + 60, i, 6) : null;
+				if (!s) return;
+				const k = Math.min(1, (room + Math.max(0, -s.edge)) / s.width);
+				put(s, wide - s.edge - s.width * k - (s.edge > 0 ? chance(i, 7) * (room - s.width * k) : 0), (end?.top ?? r.top) + down + ((end?.height ?? 0) - s.height * k) / 2 + (chance(i, 8) - 0.5) * 30, k);
+			});
+		} else {
+			const sheet = this.cards.querySelector(".lm-peek")?.getBoundingClientRect(), side = sheet ? sheet.left - box.left : 0;
+			if (side > 150)
+				for (let y = 120, j = 0; y < this.cards.scrollHeight - 300; y += 620, j++) {
+					const right = chance(j, 9) < 0.6, s = next((o) => o.side !== (right ? "left" : "right"), j, 10), k = Math.min(1, side / 330);
+					if (s) put(s, right ? wide - (s.edge + s.width) * k : s.edge * k, y + chance(j, 11) * 380, k);
+				}
+		}
+		this.cards.prepend(layer);
 	}
 
 	// --- the timeline ---
@@ -856,6 +936,8 @@ export class Loom {
 					u.dataset.n = String(ni);
 					u.style.width = Math.max(least, Math.round(words[si][ni] * k)) + "px";
 					if (n.color) u.dataset.color = n.color;
+					const own = n.color && this.theme?.strokes[n.color];
+					if (own) u.addClass("is-paint"), u.style.setProperty("--v", `url(${address(own[(si * 3 + ni) % own.length])})`);
 					u.setAttribute("aria-label", nameOf(doc, n).text);
 				});
 			el.addEventListener("click", (e) => {
@@ -1276,6 +1358,8 @@ export class Loom {
 			}
 		};
 		this.float("lm-options", () => undefined, (el) => {
+			this.themes(el);
+			el.createEl("hr");
 			if (this.mode !== "titles") {
 				el.createEl("h4", { text: "Typeface" });
 				this.fonts(el, (font) => set({ font }));
@@ -1339,6 +1423,32 @@ export class Loom {
 				this.host.say("Cut into notes again. The text is as it was.", () => this.undo());
 			},
 		};
+	}
+	/** The looks there are, as small pictures of the page. */
+	private themes(el: HTMLElement): void {
+		el.createEl("h4", { text: "Theme of this Loom" });
+		const grid = el.createDiv({ cls: "lm-themes" });
+		const add = (id: string, name: string, by: string, tile: LoomTheme["tile"] | null) => {
+			const b = grid.createEl("button", { cls: "lm-theme" + ((this.theme?.id ?? "") === id ? " is-on" : "") }), i = b.createEl("i");
+			if (tile) i.setCssProps({ "--by-day": `url(${address(tile.light)})`, "--by-night": `url(${address(tile.dark)})` });
+			else {
+				// the look every Loom has, drawn small
+				i.addClass("is-plain");
+				if (this.host.picture) i.createEl("em").style.backgroundImage = `url(${JSON.stringify(this.host.picture)})`;
+				const p = i.createEl("s");
+				for (const w of [62, 100, 92, 100, 45, 100, 84]) p.createEl("u").style.width = w + "%";
+			}
+			b.createEl("b", { text: name });
+			b.createEl("small", { text: by });
+			b.addEventListener("click", () => {
+				grid.querySelectorAll(".is-on").forEach((x) => x.removeClass("is-on"));
+				b.addClass("is-on");
+				this.page.setTheme(id);
+				this.dressUp();
+			});
+		};
+		add("", "Default", this.host.picture ? "A picture from your board" : "No picture", null);
+		for (const t of LOOM_THEMES) add(t.id, t.name, t.by, t.tile);
 	}
 	private fonts(el: HTMLElement, pick: (font: string) => void): void {
 		const find = el.createDiv({ cls: "lm-search" });

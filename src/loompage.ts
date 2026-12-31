@@ -7,6 +7,7 @@ import { standardKeymap, history, historyKeymap, isolateHistory, redo, redoDepth
 import { B, COMMENT, I, Inline, Run, U, commentOf, escapeStart, plainText, readInline, shownAt, sourceAt, toMarkdown, toRuns } from "./loominline";
 import { ASIDE, LineEdit, Move, Story, addNote, headingOf, isOrnament, joinNote, linesOf, markOf, moveNote, noteAt, readStory, setTitle, splitAt, toChanges } from "./loommodel";
 import { Thread, numbersIn, paint, readComment, readThreads, renumber, stamp, takeMarks, threadLines } from "./loomcomments";
+import { Smear, address, chance, themeEdit } from "./loomthemes";
 import { Para, Source, lineOf, readHtml, readPlain } from "./docx";
 
 export type At = [number, number];
@@ -24,6 +25,9 @@ export interface PageHost {
 	/** The cards of the scene stand left of the page, so it doesn't step aside there. */
 	readonly mini: boolean;
 	surgery(scene: number): void;
+	/** Paint to lie beside the paper, and down to where the picture at the top reaches. */
+	readonly smears: Smear[];
+	readonly pictureEnd: number;
 }
 export type CommentsShown = "open" | "all" | "off";
 
@@ -357,7 +361,9 @@ class Name extends WidgetType {
 	toDOM(): HTMLElement {
 		const el = document.createElement("div");
 		el.className = "lm-h1 is-name";
-		el.textContent = this.name;
+		const by = /\sby\s+\S[^,.;:!?]*$/i.exec(this.name);
+		el.textContent = by && by.index ? this.name.slice(0, by.index + 1) : this.name;
+		if (by && by.index) el.createSpan({ cls: "lm-by", text: this.name.slice(by.index + 1) });
 		return el;
 	}
 	get estimatedHeight(): number {
@@ -367,6 +373,7 @@ class Name extends WidgetType {
 const lineClass: Record<string, Decoration> = {};
 const lineDeco = (c: string) => (lineClass[c] ??= Decoration.line({ class: c }));
 const gone = Decoration.replace({ block: true });
+const byline = Decoration.mark({ class: "lm-by" }); // only some themes set it apart
 
 function dress(state: EditorState): DecorationSet {
 	const { doc } = state, story = state.field(storyField), b = new RangeSetBuilder<Decoration>(), lone = aloneIn(state);
@@ -374,7 +381,11 @@ function dress(state: EditorState): DecorationSet {
 	if (one) one.from && b.add(0, doc.line(one.from).to, gone);
 	else if (story.front) b.add(0, doc.line(story.front).to, gone);
 	if (!one && story.title < 0) b.add(start, start, Decoration.widget({ widget: new Name(state.field(nameField)), block: true, side: -1 }));
-	else if (!one) b.add(doc.line(story.title + 1).from, doc.line(story.title + 1).from, lineDeco("lm-h1"));
+	else if (!one) {
+		const t = doc.line(story.title + 1), by = /\sby\s+\S[^,.;:!?]*$/i.exec(t.text);
+		b.add(t.from, t.from, lineDeco("lm-h1"));
+		if (by && by.index > 2) b.add(t.from + by.index + 1, t.to, byline);
+	}
 	story.scenes.forEach((s, si) => {
 		if (one && s !== one) return;
 		if (s.head >= 0) {
@@ -970,6 +981,7 @@ interface Shot {
 	sel: number | null;
 	/** Beside the heading under the mouse: the way to work on that scene alone. */
 	knife: { top: number; left: number; scene: number } | null;
+	smears: { key: string; n: number; top: number; right: boolean; scale: number }[];
 	left: number;
 	width: number;
 	narrow: boolean;
@@ -982,6 +994,9 @@ const dayOf = (when: string): string => {
 };
 const PAD = 90;
 class Margins implements PluginValue {
+	private paint: HTMLElement;
+	/** Which piece of paint lies where: once it has been put somewhere, it stays with the words beside it. */
+	private laid = new Map<string, { pos: number; dy: number; n: number; right: boolean; el: HTMLElement | null }>();
 	private under: HTMLElement;
 	private over: HTMLElement;
 	private hover: { y: number } | null = null;
@@ -1010,6 +1025,9 @@ class Margins implements PluginValue {
 		this.over = document.createElement("div");
 		this.over.className = "lm-over";
 		s.prepend(this.under);
+		this.paint = document.createElement("div");
+		this.paint.className = "lm-paint";
+		s.prepend(this.paint);
 		s.append(this.over);
 		// what stands in the margins doesn't take the cursor out of the text
 		this.over.addEventListener("mousedown", (e) => (e.target as HTMLElement).isContentEditable || e.preventDefault());
@@ -1053,9 +1071,11 @@ class Margins implements PluginValue {
 		this.drag?.ghost.remove();
 		cancelAnimationFrame(this.scrolling);
 		this.under.remove();
+		this.paint.remove();
 		this.over.remove();
 	}
 	update(u: ViewUpdate): void {
+		if (u.docChanged) this.laid.forEach((m) => (m.pos = u.changes.mapPos(m.pos, -1)));
 		if (this.editing && u.docChanged) this.editing.pos = u.changes.mapPos(this.editing.pos, 1);
 		if (u.docChanged || u.selectionSet || u.focusChanged || u.geometryChanged || u.viewportChanged || u.transactions.some((t) => t.effects.length)) this.measure();
 	}
@@ -1071,7 +1091,7 @@ class Margins implements PluginValue {
 		const block = (line: number) => view.lineBlockAt(doc.line(line + 1).from);
 		const top = (line: number) => base + block(line).top, bottom = (line: number) => base + block(line).bottom;
 		const pad = parseFloat(getComputedStyle(view.contentDOM).getPropertyValue("--lm-pad")) || PAD;
-		const shot: Shot = { boxes: [], tabs: [], pill: null, slot: null, split: null, grip: null, says: [], beside: false, shift: 0, sel: null, knife: null, left, width, narrow };
+		const shot: Shot = { boxes: [], tabs: [], pill: null, slot: null, split: null, grip: null, says: [], beside: false, shift: 0, sel: null, knife: null, smears: [], left, width, narrow };
 		const a = doc.lineAt(view.viewport.from).number - 1, z = doc.lineAt(view.viewport.to).number - 1;
 		const sel = state.selection.main, cur = view.hasFocus && !this.drag ? noteAt(story, doc.lineAt(sel.head).number - 1) : null;
 		const y = this.drag ? null : this.hover?.y ?? null;
@@ -1123,6 +1143,7 @@ class Margins implements PluginValue {
 		});
 		const one = story.scenes[lone];
 		this.readSays(view, shot, one ? Math.max(a, one.from) : a, one ? Math.min(z, one.to - 1) : z, box);
+		this.readSmears(view, shot, base, a, z, lone);
 		if (this.drag) {
 			const at = this.drag.y - box.top + sc.scrollTop;
 			drops.sort((p, q) => Math.abs(p.y - at) - Math.abs(q.y - at));
@@ -1130,6 +1151,67 @@ class Margins implements PluginValue {
 			shot.slot = drops[0]?.y ?? null;
 		}
 		return shot;
+	}
+
+	/** The paint that lies beside the part of the page in sight: about one or two pieces to a screen. */
+	private readSmears(view: EditorView, shot: Shot, base: number, a: number, z: number, lone: number): void {
+		const all = this.host.smears, sc = view.scrollDOM, { state } = view, { doc } = state, story = state.field(storyField), STEP = 620;
+		const rooms = [lone < 0 ? shot.left : 0, sc.clientWidth - shot.left - shot.width], high = sc.clientHeight;
+		if (!all.length || shot.narrow || Math.max(...rooms) < 150) return;
+		const sides = [all.map((s, n) => ({ s, n })).filter((x) => x.s.side !== "right"), all.map((s, n) => ({ s, n })).filter((x) => x.s.side !== "left")];
+		const free = lone < 0 ? this.host.pictureEnd : 0;
+		story.scenes.forEach((s, si) => {
+			if (s.to - 1 < a || s.from > z || (lone >= 0 && si !== lone)) return;
+			const from = base + view.lineBlockAt(doc.line(s.from + 1).from).top, to = base + view.lineBlockAt(doc.line(Math.max(s.from, s.to - 1) + 1).from).bottom;
+			// only what is a screen away or less
+			for (let j = Math.max(0, Math.floor((sc.scrollTop - high - from) / STEP) - 1); from + j * STEP < Math.min(to, sc.scrollTop + 2 * high); j++) {
+				const key = si + ":" + j;
+				let m = this.laid.get(key);
+				if (m && (m.pos < doc.line(s.from + 1).from || m.pos > doc.line(Math.max(s.from + 1, s.to)).to)) m.el?.remove(), this.laid.delete(key), (m = undefined); // its scene has moved
+				if (!m) {
+					let right = chance(si, j, 1) < (rooms[0] < 240 ? 1 : 0.62), y = from + (j + 0.15 + 0.7 * chance(si, j, 2)) * STEP;
+					if (rooms[+right] < 150) right = !right;
+					if (rooms[+right] < 150) continue;
+					let list = sides[+right];
+					if (!list.length) continue;
+					let one = list[Math.floor(chance(si, j, 3) * list.length)];
+					// never the same one twice in a row on that side
+					if (list.length > 1 && [...this.laid.values()].some((o) => o.right === right && o.n === one.n && Math.abs(base + view.lineBlockAt(Math.min(o.pos, doc.length)).top + o.dy - y) < 2 * high)) one = list[(list.indexOf(one) + 1) % list.length];
+					if (!right) {
+						// not where a note's title stands
+						const names = s.notes.filter((n) => n.title || n.color).map((n) => base + view.lineBlockAt(doc.line(Math.min(n.from, doc.lines - 1) + 1).from).top);
+						const clear = (t: number) => names.every((v) => v > t + one.s.height + 12 || v + 60 < t);
+						let k = 0;
+						while (k < 6 && !clear(y)) k++, (y += 70);
+						if (!clear(y)) continue;
+					}
+					if (y < free || y + one.s.height > to + 60) continue;
+					const block = view.lineBlockAtHeight(Math.max(0, y - base));
+					this.laid.set(key, (m = { pos: block.from, dy: y - base - block.top, n: one.n, right, el: null }));
+				}
+				if (all[m.n]) shot.smears.push({ key, n: m.n, top: base + view.lineBlockAt(Math.min(m.pos, doc.length)).top + m.dy, right: m.right, scale: Math.min(1, rooms[+m.right] / 330) });
+			}
+		});
+	}
+	private writeSmears(shot: Shot): void {
+		const seen = new Set<string>(), all = this.host.smears;
+		for (const x of shot.smears) {
+			const m = this.laid.get(x.key), s = all[x.n];
+			if (!m || !s) continue;
+			seen.add(x.key);
+			if (!m.el) (m.el = this.paint.createDiv({ cls: "lm-smear" })).setCssProps({ "--by-day": `url(${address(s.light)})`, "--by-night": `url(${address(s.dark ?? s.light)})` });
+			const css = `top:${Math.round(x.top)}px;${x.right ? "right" : "left"}:${Math.round(s.edge * x.scale)}px;width:${Math.round(s.width * x.scale)}px;height:${Math.round(s.height * x.scale)}px`;
+			if (m.el.dataset.at === css) continue;
+			m.el.dataset.at = css;
+			for (const p of css.split(";")) m.el.style.setProperty(p.split(":")[0], p.split(":")[1]);
+		}
+		this.laid.forEach((m, k) => seen.has(k) || (m.el?.remove(), (m.el = null)));
+	}
+	/** Another theme, or none: its paint is laid anew. */
+	wipe(): void {
+		this.laid.clear();
+		this.paint.empty();
+		this.measure();
 	}
 
 	private readSays(view: EditorView, shot: Shot, a: number, z: number, box: DOMRect): void {
@@ -1302,6 +1384,7 @@ class Margins implements PluginValue {
 			this.knife.style.top = px(shot.knife.top);
 			this.knife.style.left = px(shot.knife.left);
 		}
+		this.writeSmears(shot);
 		this.writeSays(shot, px, right);
 		this.grip.toggleClass("is-on", !!shot.grip);
 		if (shot.grip) {
@@ -1649,6 +1732,15 @@ export class LoomPage {
 		if (this.doc === this.read.doc || this.doc.eq(this.read.doc)) return this.read.raw;
 		const s = this.view.state.doc.toString();
 		return this.eol === "\n" ? s : s.replace(/\n/g, this.eol);
+	}
+	/** What the note says about its look. It isn't part of the writing, so Undo passes it by. */
+	setTheme(id: string): void {
+		const edits = themeEdit(this.doc, id);
+		if (edits.length) this.view.dispatch({ changes: toChanges(this.doc, edits), annotations: [whole.of(true), Transaction.addToHistory.of(false)], userEvent: "loom" });
+	}
+	/** The theme has changed: other paint lies beside the paper. */
+	repaint(): void {
+		this.view.plugin(this.margins)?.wipe();
 	}
 	rename(name: string): void {
 		this.view.dispatch({ effects: setName.of(name) });
