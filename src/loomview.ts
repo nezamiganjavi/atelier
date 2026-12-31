@@ -7,7 +7,9 @@ import { remote } from "./nativewindow";
 import { PAINTINGS } from "./pictures";
 
 export const LOOM_VIEW = "yarn-loom";
-export const LOOM_ICON = "scroll-text";
+/** A finished cloth with a curled top and a fringe, drawn for this plugin. */
+export const LOOM_ICON = "yarn-loom";
+export const LOOM_ICON_SVG = `<g transform="scale(4.16667)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.500 11.250a3.750 3.750 0 1 1 3.750-3.750V14.250h9V6.750a3 3 0 0 0-3-3H7.500"/><path d="M11.250 14.250v6"/><path d="M15.750 14.250v6"/><path d="M20.250 14.250v6"/></g>`;
 /** The property that says a note is a Loom. */
 export const LOOM_KEY = "loom";
 /** Kept on this device: the size of the page, and where each Loom was left. */
@@ -264,6 +266,25 @@ export async function makeLoom(app: App, name: string, story: string): Promise<T
 	return app.vault.create(freePath(app, folder, clean, "md"), `---\n${LOOM_KEY}: true\n---\n${story}`);
 }
 
+/** What was copied last, with its formatting where there is any. Null where Obsidian may not look. */
+async function copied(): Promise<{ html: string; text: string } | null> {
+	const got = { html: "", text: "" };
+	try {
+		for (const item of await navigator.clipboard.read()) {
+			if (item.types.includes("text/html")) got.html += await (await item.getType("text/html")).text();
+			if (item.types.includes("text/plain")) got.text += await (await item.getType("text/plain")).text();
+		}
+		return got;
+	} catch {
+		/* perhaps the plain text alone */
+	}
+	try {
+		return { html: "", text: await navigator.clipboard.readText() };
+	} catch {
+		return null;
+	}
+}
+
 /** Brings a Word document, or anything copied, into a new Loom. The document itself is only read. */
 export class LoomImport extends Modal {
 	private source: Source | null = null;
@@ -271,8 +292,10 @@ export class LoomImport extends Modal {
 	private cut: Cut = "paragraphs";
 	private keep = true;
 	private busy = false;
+	private hint = "";
 
-	constructor(app: App, private done: (f: TFile) => void) {
+	/** `pasting` begins with what was copied last. */
+	constructor(app: App, private done: (f: TFile) => void, private pasting = false) {
 		super(app);
 	}
 	onOpen(): void {
@@ -284,10 +307,31 @@ export class LoomImport extends Modal {
 			const html = e.clipboardData?.getData("text/html"), text = e.clipboardData?.getData("text/plain");
 			if (!html && !text) return;
 			e.preventDefault();
-			let s = html ? readHtml(html) : readPlain(text!);
-			if (!s.paras.some((p) => p.runs.length)) s = readPlain(text ?? "");
-			this.take(s, "");
+			// outside a place to write, Ctrl+V may bring the bare text alone
+			if (html) this.pasted(html, text ?? "");
+			else void copied().then((c) => this.pasted(c?.html ?? "", text ?? ""));
 		});
+		this.draw();
+		if (this.pasting) void this.paste();
+	}
+	private async paste(): Promise<void> {
+		const c = await copied();
+		if (c) return this.pasted(c.html, c.text);
+		this.hint = "Press Ctrl+V to paste what you copied.";
+		this.draw();
+	}
+	private pasted(html: string, text: string): void {
+		const some = (s: Source) => s.paras.some((p) => p.runs.some((r) => r.text.trim()));
+		let s = readHtml(html);
+		if (!some(s)) s = readPlain(text);
+		if (some(s)) {
+			this.take(s, "");
+			// a pasted part has no name of its own: that is the first thing to write
+			const name = this.contentEl.querySelector<HTMLInputElement>("input[type=text]");
+			name?.focus();
+			return name?.select();
+		}
+		this.hint = "There is no text to paste yet. Copy a part of your story first, then come back here.";
 		this.draw();
 	}
 	onClose(): void {
@@ -314,13 +358,20 @@ export class LoomImport extends Modal {
 		const { contentEl: el, source } = this;
 		el.empty();
 		if (!source) {
-			const zone = el.createDiv({ cls: "lm-drop", attr: { tabindex: "0" } });
-			setIcon(zone.createDiv({ cls: "lm-ic" }), "file-text");
-			zone.createDiv({ cls: "lm-drop-1", text: "Choose a Word document" });
-			zone.createDiv({ cls: "lm-drop-2", text: "or drop it here, or paste your text with Ctrl+V. The document itself is only read, never changed." });
+			const zone = el.createDiv({ cls: "lm-drop" });
+			const choice = (icon: string, title: string, text: string, run: () => void) => {
+				const b = zone.createEl("button", { cls: "lm-from" });
+				setIcon(b.createDiv({ cls: "lm-ic" }), icon);
+				b.createDiv({ cls: "lm-drop-1", text: title });
+				b.createDiv({ cls: "lm-drop-2", text });
+				b.addEventListener("click", run);
+				return b;
+			};
 			const input = el.createEl("input", { type: "file", attr: { accept: ".docx,.txt,.md", hidden: "" } });
-			zone.addEventListener("click", () => input.click());
-			zone.addEventListener("keydown", (e) => e.key === "Enter" && input.click());
+			const first = choice("file-text", "Word document", "The whole file. You can also drop it here.", () => input.click());
+			choice("clipboard-paste", "Paste text", "Just the part you copied, with its italics and headings.", () => void this.paste());
+			el.createDiv({ cls: "lm-hint", text: this.hint || "Your document is only read, never changed." });
+			this.hint = "";
 			input.addEventListener("change", () => input.files?.[0] && void this.read(input.files[0]));
 			zone.addEventListener("dragover", (e) => (e.preventDefault(), zone.addClass("is-over")));
 			zone.addEventListener("dragleave", () => zone.removeClass("is-over"));
@@ -330,11 +381,16 @@ export class LoomImport extends Modal {
 				const f = e.dataTransfer?.files[0];
 				if (f) void this.read(f);
 			});
-			window.setTimeout(() => zone.focus());
+			window.setTimeout(() => first.focus());
 			return;
 		}
 		const words = countWords(source.paras.flatMap((p) => [...p.runs.map((r) => r.text), "\n"]).join(""));
-		el.createDiv({ cls: "lm-got", text: `${words.toLocaleString("en")} words` });
+		el.createDiv({ cls: "lm-got", text: `${words.toLocaleString("en")} word${words === 1 ? "" : "s"}` });
+		// where it begins and ends, to see that it is the right part
+		const lines = source.paras.map((p) => p.runs.map((r) => r.text).join("").replace(/\s+/g, " ").trim()).filter(Boolean);
+		const ends = el.createDiv({ cls: "lm-ends" });
+		ends.createDiv({ text: lines[0] ?? "" });
+		if (lines.length > 1) ends.createDiv({ text: lines[lines.length - 1] });
 		for (const l of source.left) el.createDiv({ cls: "lm-left", text: l });
 		new Setting(el).setName("Name").addText((t) => t.setValue(this.name).onChange((v) => (this.name = v)));
 

@@ -41,7 +41,7 @@ import { attachFeel, openFrom } from "./feel";
 import { WeaveModel, addLink, allItems, cleanId, cutLinks, extractLinks, findBlock, parseWeave, reconcile, relinkBlock, replaceBlock, seedWeave, serializeWeave, unaddLink, triagedKey, uncutLinks } from "./weavemodel";
 import { NotePicker, TaggedPicker } from "./pickers";
 import { PAINTINGS, ofTheDay } from "./pictures";
-import { LOOM_ICON, LOOM_KEY, LOOM_VIEW, LoomImport, LoomView, makeLoom } from "./loomview";
+import { LOOM_ICON, LOOM_ICON_SVG, LOOM_KEY, LOOM_VIEW, LoomImport, LoomView, makeLoom } from "./loomview";
 import type { LoomLook } from "./loom";
 
 export const VIEW_TYPE = "yarn-view";
@@ -219,6 +219,7 @@ export default class YarnPlugin extends Plugin {
 		this.registerView(VIEW_TYPE, (leaf) => new YarnView(leaf, this));
 		addIcon(ICON, ICON_SVG);
 		addIcon(WEAVE_ICON, WEAVE_ICON_SVG);
+		addIcon(LOOM_ICON, LOOM_ICON_SVG);
 		this.addRibbonIcon(ICON, "Open Yarn", () => void this.activate(true));
 		// Every command has an icon: Obsidian's phone bar shows a question mark for one without.
 		this.addCommand({ id: "open", icon: ICON, name: "Open Yarn", callback: () => void this.activate(true) });
@@ -296,6 +297,7 @@ export default class YarnPlugin extends Plugin {
 			},
 		});
 		this.addCommand({ id: "import-loom", name: "Bring a Word document into a Loom", icon: "file-text", callback: () => new LoomImport(this.app, (f) => void this.openLoom(f)).open() });
+		this.addCommand({ id: "paste-loom", name: "Paste copied text into a new Loom", icon: "clipboard-paste", callback: () => new LoomImport(this.app, (f) => void this.openLoom(f), true).open() });
 		this.addCommand({
 			id: "new-loom",
 			name: "New Loom",

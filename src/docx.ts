@@ -266,6 +266,13 @@ export function readHtml(html: string): Source {
 			const e = n as HTMLElement, tag = e.tagName, st = e.getAttribute("style") ?? "";
 			if (/^(STYLE|SCRIPT|HEAD|TITLE|META|LINK)$/.test(tag) || /display:\s*none|mso-hide:\s*all/i.test(st)) continue;
 			if (tag === "BR") { flush(true); continue; }
+			// Word writes the sign of a list as text of its own
+			if (/mso-list:\s*ignore/i.test(st)) {
+				const sign = (e.textContent ?? "").trim();
+				if (/^\w+[.)]$/.test(sign)) runs.push({ text: sign + " ", f: 0 });
+				else bullet = "- ";
+				continue;
+			}
 			let g = f;
 			if (/^(B|STRONG)$/.test(tag) || /font-weight:\s*(bold|[6-9]00)/i.test(st)) g |= B;
 			if (/font-weight:\s*(normal|400)/i.test(st)) g &= ~B;
@@ -282,6 +289,19 @@ export function readHtml(html: string): Source {
 			if (tag === "LI") bullet = "- ";
 			const from = paras.length;
 			walk(e, level ? 0 : g);
+			if (/\bMsoList/.test(e.className) && !bullet && runs[0]) {
+				// the same sign where the clipboard has lost what told it apart
+				const all = runs.map((r) => r.text).join(""), m = /^\s*[·•▪◦§o]\s{2,}/.exec(all);
+				if (m) {
+					let cut = m[0].length;
+					for (const r of runs) {
+						const n = Math.min(cut, r.text.length);
+						r.text = r.text.slice(n);
+						cut -= n;
+					}
+					bullet = "- ";
+				}
+			}
 			// an empty paragraph is an empty line; an empty box is nothing
 			flush(tag === "P" && paras.length === from);
 			level = was;
