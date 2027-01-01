@@ -361,9 +361,7 @@ class Name extends WidgetType {
 	toDOM(): HTMLElement {
 		const el = document.createElement("div");
 		el.className = "lm-h1 is-name";
-		const by = /\sby\s+\S[^,.;:!?]*$/i.exec(this.name);
-		el.textContent = by && by.index ? this.name.slice(0, by.index + 1) : this.name;
-		if (by && by.index) el.createSpan({ cls: "lm-by", text: this.name.slice(by.index + 1) });
+		el.textContent = this.name;
 		return el;
 	}
 	get estimatedHeight(): number {
@@ -373,7 +371,6 @@ class Name extends WidgetType {
 const lineClass: Record<string, Decoration> = {};
 const lineDeco = (c: string) => (lineClass[c] ??= Decoration.line({ class: c }));
 const gone = Decoration.replace({ block: true });
-const byline = Decoration.mark({ class: "lm-by" }); // only some themes set it apart
 
 function dress(state: EditorState): DecorationSet {
 	const { doc } = state, story = state.field(storyField), b = new RangeSetBuilder<Decoration>(), lone = aloneIn(state);
@@ -382,9 +379,8 @@ function dress(state: EditorState): DecorationSet {
 	else if (story.front) b.add(0, doc.line(story.front).to, gone);
 	if (!one && story.title < 0) b.add(start, start, Decoration.widget({ widget: new Name(state.field(nameField)), block: true, side: -1 }));
 	else if (!one) {
-		const t = doc.line(story.title + 1), by = /\sby\s+\S[^,.;:!?]*$/i.exec(t.text);
+		const t = doc.line(story.title + 1);
 		b.add(t.from, t.from, lineDeco("lm-h1"));
-		if (by && by.index > 2) b.add(t.from + by.index + 1, t.to, byline);
 	}
 	story.scenes.forEach((s, si) => {
 		if (one && s !== one) return;

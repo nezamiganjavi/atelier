@@ -37,7 +37,7 @@ const paint: Record<string, Smear> = {
 
 const theme: LoomTheme = {
 	id: "lalka",
-	name: "A Portrait of Lalka",
+	name: "A Portrait of Lalka by Milād",
 	by: "Poplars on the Epte, Monet",
 	tile: { light: tileLight, dark: tileDark },
 	open,
