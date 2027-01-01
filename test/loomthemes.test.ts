@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Text } from "@codemirror/state";
-import { Smear, chance, lay, layRows, paintOf, themeEdit, themeIn, touches } from "../src/loomthemes";
+import { Smear, chance, lay, layRows, paintOf, themeEdit, themeIn, tooNear, touches } from "../src/loomthemes";
 import { toChanges } from "../src/loommodel";
 import { ChangeSet } from "@codemirror/state";
 
@@ -57,9 +57,21 @@ test("paint in Titles stays right of the last cards, in half of the rows", () =>
 	const loose = [bit(150, "any"), bit(220, "any", true), bit(400, "any", true)], foot = { ...bit(430, "any", true), height: 300, paint: [0, 40, 430, 250] as Smear["paint"] };
 	for (let i = 0; i < 300; i++) {
 		const rows = Array.from({ length: 3 + (i % 9) }, (_, k) => { const end = 400 + 1300 * chance(i, k); return { top: 90 + k * 140, bottom: 200 + k * 140, end, widest: chance(i, k, 1) < 0.3 ? 1700 : end }; });
-		const got = layRows({ loose, foot }, 1750, rows, rows[rows.length - 1].bottom + 30), big = got.filter((l) => l.smear === foot);
+		const got = layRows({ loose, foot }, 1750, rows, rows[rows.length - 1].bottom + 30);
+		got.forEach((l, n) => got.forEach((m, k) => k > n && l.smear === m.smear && assert.ok(Math.abs(l.top - m.top) > 2900))); // no piece twice near each other
+		const big = got.filter((l) => l.smear === foot);
 		assert.ok(big.length <= 1 && got.length - big.length <= Math.ceil((rows.length + 2) / 2));
 		for (const l of got) for (const r of rows) assert.ok(!touches(paintOf(l), { left: 0, right: r.end, top: r.top, bottom: r.bottom }, 0));
 		for (const l of big) for (const r of rows) if (r.widest > r.end) assert.ok(paintOf(l).top >= r.top || r.top > paintOf(l).bottom);
 	}
+});
+
+test("the margins never show the same piece twice within three screens", () => {
+	const all = [bit(200, "any"), bit(180, "any"), bit(150, "right"), bit(260, "left", true)], lain: { smear: Smear; y: number }[] = [];
+	for (let i = 0; i < 200; i++) {
+		const y = i * 300 + 200 * chance(i, 5), near = tooNear(lain, y), got = near && lay(all, chance(i) < 0.5, 500, 1900, y, 1e6, [], near, i);
+		if (got) lain.push({ smear: got.smear, y: got.top });
+	}
+	assert.ok(lain.length > 50);
+	lain.forEach((a, i) => lain.forEach((b, j) => j > i && a.smear === b.smear && assert.ok(Math.abs(a.y - b.y) > 2900)));
 });

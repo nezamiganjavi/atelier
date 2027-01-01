@@ -101,10 +101,15 @@ export function across(s: Smear, right: boolean, room: number, width: number, le
 	if (s.edge) return { x: right ? Math.max(width - w, width - room + CALM) : Math.min(0, room - CALM - w), scale };
 	return { x: (right ? width - room : 0) + CALM + Math.max(0, room - w - 2 * CALM) * lean, scale };
 }
+/** The same piece never lies twice within this: three screens or so. And no two pieces at all within the second. */
+export const AGAIN = 3000, APART = 500;
+export interface Lain { smear: Smear; y: number }
+/** The pieces that lie too near this height to be used there again. Null: something lies so near that there should be nothing here. */
+export const tooNear = (lain: Lain[], y: number, apart = APART): Smear[] | null => (lain.some((l) => Math.abs(l.y - y) < apart) ? null : lain.filter((l) => Math.abs(l.y - y) < AGAIN).map((l) => l.smear));
 /** Find a piece for one margin, at a height or a little below it, clear of what stands there. */
 export function lay(all: Smear[], right: boolean, room: number, width: number, y: number, end: number, taken: Box[], not: Smear[], ...at: number[]): Laid | null {
-	const fits = all.filter((s) => s.side !== (right ? "left" : "right") && across(s, right, room, width, 0)), fresh = fits.filter((s) => !not.includes(s));
-	const list = fresh.length ? fresh : fits, from = Math.floor(chance(...at, 1) * list.length), lean = chance(...at, 2);
+	const list = all.filter((s) => s.side !== (right ? "left" : "right") && across(s, right, room, width, 0) && !not.includes(s));
+	const from = Math.floor(chance(...at, 1) * list.length), lean = chance(...at, 2);
 	for (let step = 0; step < 6; step++)
 		for (let k = 0; k < list.length; k++) {
 			const s = list[(from + k) % list.length], a = across(s, right, room, width, lean)!, got = laid(s, a.x, y + step * 70, a.scale), box = paintOf(got);
@@ -114,7 +119,7 @@ export function lay(all: Smear[], right: boolean, room: number, width: number, y
 }
 /** Titles: end is the right of a scene's last card, top and bottom are that card's. Paint in the room after a scene's last card, for half of the scenes at most, and a big patch once, at the foot. */
 export function layRows(theme: Pick<LoomTheme, "loose" | "foot">, width: number, rows: { top: number; bottom: number; end: number; widest: number }[], floor: number): Laid[] {
-	const out: Laid[] = [], big = theme.foot;
+	const out: Laid[] = [], lain: Lain[] = [], big = theme.foot;
 	let last = rows.length;
 	if (big) {
 		let foot = last;
@@ -130,10 +135,11 @@ export function layRows(theme: Pick<LoomTheme, "loose" | "foot">, width: number,
 	}
 	for (let i = 0, k = 0, done = 0; i < last; i++) {
 		if (done >= (i + 2) / 2) continue;
-		const room = width - rows[i].end, n = theme.loose.length;
+		const room = width - rows[i].end, n = theme.loose.length, not = tooNear(lain, rows[i].top, 0)!;
 		for (let j = 0; j < n; j++) {
 			const s = theme.loose[(k + j) % n], w = wide(s);
-			if (w + (s.edge ? CALM : 2 * CALM) > room) continue;
+			if (w + (s.edge ? CALM : 2 * CALM) > room || not.includes(s)) continue;
+			lain.push({ smear: s, y: rows[i].top });
 			out.push(laid(s, s.edge ? width - w : rows[i].end + CALM + (room - w - 2 * CALM) * 0.38, (rows[i].top + rows[i].bottom - high(s)) / 2 + (i % 2 ? 6 : -8)));
 			k = (k + j + 1) % n;
 			done++;

@@ -3,7 +3,7 @@
 import { At, CommentsShown, LoomPage, SCALPEL, Spot, nameOf } from "./loompage";
 import { LOOM_COLORS, LineEdit, LoomNote, LoomScene, Move, addNote, addScene, countWords, cutAtHeadings, cutAtParagraphs, isOrnament, joinNote, joinScene, linesOf, moveNote, moveScene, removeNote, renameScene, setAside, setTitle } from "./loommodel";
 import { escapeText, plainText } from "./loominline";
-import { Box, LoomTheme, Smear, address, chance, hang, lay, layRows, themeIn } from "./loomthemes";
+import { Box, Lain, LoomTheme, Smear, address, chance, hang, lay, layRows, themeIn, tooNear } from "./loomthemes";
 import { LOOM_THEMES } from "./themes";
 
 export type LoomMode = "titles" | "peek" | "full";
@@ -891,15 +891,16 @@ export class Loom {
 			const foot = rows.length ? rows[rows.length - 1].bottom + 30 : 0;
 			for (const l of layRows(theme, width, rows, foot)) hang(layer, l);
 		} else {
-			const used: Smear[] = [];
+			const used: Lain[] = [];
 			this.cards.querySelectorAll(".lm-peek").forEach((sheet, si) => {
 				const b = place(sheet), taken = Array.from(sheet.querySelectorAll(".lm-tab, .lm-badge, .lm-scene-name"), place);
 				for (let y = b.top + 60 + 260 * chance(si, 21), j = 0; y < b.bottom - 80; y += 620 + 360 * chance(si, j, 22), j++) {
-					const one = chance(si, j, 23) < 0.56;
+					const one = chance(si, j, 23) < 0.56, near = tooNear(used, y);
+					if (!near) continue;
 					for (const right of [one, !one]) {
-						const got = lay(theme.smears, right, right ? width - b.right : b.left, width, y, b.bottom, taken, used.slice(-3), si, j);
+						const got = lay(theme.smears, right, right ? width - b.right : b.left, width, y, b.bottom, taken, near, si, j);
 						if (!got) continue;
-						used.push(got.smear);
+						used.push({ smear: got.smear, y: got.top });
 						hang(layer, got);
 						break;
 					}

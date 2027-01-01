@@ -7,7 +7,7 @@ import { standardKeymap, history, historyKeymap, isolateHistory, redo, redoDepth
 import { B, COMMENT, I, Inline, Run, U, commentOf, escapeStart, plainText, readInline, shownAt, sourceAt, toMarkdown, toRuns } from "./loominline";
 import { ASIDE, LineEdit, Move, Story, addNote, headingOf, isOrnament, joinNote, linesOf, markOf, moveNote, noteAt, readStory, setTitle, splitAt, toChanges } from "./loommodel";
 import { Thread, numbersIn, paint, readComment, readThreads, renumber, stamp, takeMarks, threadLines } from "./loomcomments";
-import { Box as Area, Laid, Smear, across, chance, hang, lay, paintOf, themeEdit, touches } from "./loomthemes";
+import { Box as Area, Laid, Smear, across, chance, hang, lay, paintOf, themeEdit, tooNear, touches, AGAIN } from "./loomthemes";
 import { Para, Source, lineOf, readHtml, readPlain } from "./docx";
 
 export type At = [number, number];
@@ -1165,6 +1165,9 @@ class Margins implements PluginValue {
 			return { left: shot.left - w, right: shot.left, top: t.top, bottom: t.top + (el?.offsetHeight || 34) };
 		});
 		const says: Area[] = shot.says.map((s) => ({ left: right, right: width, top: s.top, bottom: s.top + (this.says.get(s.id)?.offsetHeight ?? 90) }));
+		// where the others lie (with one scene alone, only its own count: the rest has no height)
+		const lain = new Map<string, { smear: Smear; y: number }>();
+		this.laid.forEach((m, k) => (lone < 0 || k.startsWith(lone + ":")) && lain.set(k, { smear: m.smear, y: at(m.pos) + m.dy }));
 		const drawn = [at(view.viewport.from), at(view.viewport.to)], free = lone < 0 ? this.host.pictureEnd : 0;
 		story.scenes.forEach((s, si) => {
 			if (s.to - 1 < a || s.from > z || (lone >= 0 && si !== lone)) return;
@@ -1172,18 +1175,24 @@ class Margins implements PluginValue {
 			for (let j = Math.max(0, Math.floor((drawn[0] - from) / STEP) - 1); from + j * STEP < Math.min(to, drawn[1]); j++) {
 				const key = si + ":" + j;
 				let m = this.laid.get(key);
-				if (m && (m.pos < first || m.pos > last.to)) m.el?.remove(), this.laid.delete(key), (m = undefined); // its scene has moved
+				const own = lain.get(key);
+				// its scene has moved, or it turned out to lie near the same piece (heights out of sight are a guess): another one, if it isn't being looked at
+				if (m && (m.pos < first || m.pos > last.to || (!m.el && own && [...lain.values()].some((o) => o !== own && o.smear === own.smear && Math.abs(o.y - own.y) < AGAIN * 0.8)))) m.el?.remove(), this.laid.delete(key), lain.delete(key), (m = undefined);
 				if (!m) {
-					const y = from + (j + 0.1 + 0.35 * chance(si, j, 2)) * STEP;
+					let y = from + (j + 0.1 + 0.35 * chance(si, j, 2)) * STEP;
 					// (not yet: what stands there isn't known)
-					if (y < drawn[0] || y > drawn[1] - 500 && drawn[1] < base + view.contentHeight - 600) continue;
-					if (y < free) continue;
-					const near = [...this.laid.values()].filter((o) => Math.abs(at(o.pos) + o.dy - y) < 2600).map((o) => o.smear), one = chance(si, j, 1) < 0.56;
+					const unknown = () => y < drawn[0] || (y > drawn[1] - 500 && drawn[1] < base + view.contentHeight - 600);
+					if (unknown() || y < free) continue;
+					let near = tooNear([...lain.values()], y);
+					for (let k = 0; !near && k < 3; k++) near = tooNear([...lain.values()], (y += 180)); // a little further down, then
+					const one = chance(si, j, 1) < 0.56;
+					if (!near || unknown()) continue;
 					for (const side of [one, !one]) {
 						const got = lay(all, side, rooms[+side], width, y, to - 10, side ? says : names, near, si, j);
 						if (!got) continue;
 						const block = view.lineBlockAtHeight(Math.max(0, got.top - base));
 						this.laid.set(key, (m = { pos: block.from, dy: got.top - base - block.top, smear: got.smear, right: side, lean: chance(si, j, 2), el: null }));
+						lain.set(key, { smear: got.smear, y: got.top });
 						break;
 					}
 					if (!m) continue;
