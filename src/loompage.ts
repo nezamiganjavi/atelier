@@ -28,6 +28,8 @@ export interface PageHost {
 	/** Paint to lie beside the paper, and down to where the picture at the top reaches. */
 	readonly smears: Smear[];
 	readonly pictureEnd: number;
+	/** And how far it does right beside the paper. */
+	readonly pictureTo: number;
 }
 export type CommentsShown = "open" | "all" | "off";
 
@@ -1307,6 +1309,7 @@ class Margins implements PluginValue {
 			(el as unknown as { tab: Tab }).tab = t;
 			el.toggleClass("is-none", !t.title);
 			el.toggleClass("is-inside", t.inside);
+			el.toggleClass("on-picture", t.top < this.host.pictureTo);
 			if (t.color) el.dataset.color = t.color;
 			else delete el.dataset.color;
 			const text = t.title || (t.color ? "" : "Add title");
@@ -1831,6 +1834,54 @@ export class LoomPage {
 		view.dispatch({ selection: { anchor: pos } });
 		view.contentDOM.focus({ preventScroll: true });
 		sc.scrollTo({ top, behavior: "smooth" });
+	}
+	/** Show the top of the page while the cursor waits at a line further down. */
+	front(line: number): void {
+		const { doc, view } = this, l = doc.line(Math.min(doc.lines, line + 1)), first = doc.line(Math.min(doc.lines, this.story.front + 1)).from;
+		view.dispatch({ selection: { anchor: settle(doc, l.from + partOf(l.text).at, true) }, effects: EditorView.scrollIntoView(first, { y: "start", yMargin: 9999 }) });
+	}
+	/** Whether a line can be seen when the page is at its top. */
+	nearTop(line: number): boolean {
+		const { view, doc } = this, sc = view.scrollDOM;
+		return view.lineBlockAt(doc.line(Math.min(doc.lines, line + 1)).from).bottom + view.documentTop - sc.getBoundingClientRect().top + sc.scrollTop < sc.clientHeight - this.room.bottom - 40;
+	}
+	/**
+	 * Roll down to a line, however far it is: the page sets off, and comes to rest at the line. What lies between is left out
+	 * at full speed, where it can't be seen anyway and would have to be drawn. Any touch ends it there and then.
+	 */
+	roll(line: number, down: number, calm: boolean, done: () => void): () => void {
+		const { view, doc } = this, sc = view.scrollDOM, l = doc.line(Math.min(doc.lines, line + 1)), high = sc.clientHeight, from = sc.scrollTop, hands = new AbortController();
+		view.dispatch({ selection: { anchor: settle(doc, l.from + partOf(l.text).at, true) } });
+		const end = () => {
+			const y = view.lineBlockAt(view.state.selection.main.head).top + view.documentTop - sc.getBoundingClientRect().top + sc.scrollTop - down;
+			return Math.max(0, Math.min(sc.scrollHeight - high, y));
+		};
+		let frame = 0, over = false;
+		const stop = (rest = true) => {
+			if (over) return;
+			over = true;
+			cancelAnimationFrame(frame);
+			hands.abort();
+			if (!rest) return;
+			view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "start", yMargin: down - this.room.top }) }); // (it keeps clear of the bar by itself)
+			view.contentDOM.focus({ preventScroll: true });
+			done();
+		};
+		if (calm) return stop(), stop;
+		const near = Math.abs(end() - from) < 3 * high, OFF = near ? 0 : 430, ON = near ? 850 : 750, t0 = performance.now();
+		for (const type of ["wheel", "pointerdown", "keydown"]) window.addEventListener(type, () => stop(), { signal: hands.signal, capture: true, passive: true });
+		const step = () => {
+			const t = performance.now() - t0;
+			if (t >= OFF + ON) return stop();
+			if (t < OFF) sc.scrollTop = from + 1.3 * high * (t / OFF) ** 3;
+			else {
+				const k = (t - OFF) / ON, to = end();
+				sc.scrollTop = near ? from + (to - from) * (k < 0.5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2) : to - 1.5 * high * (1 - k) ** 3;
+			}
+			frame = requestAnimationFrame(step);
+		};
+		frame = requestAnimationFrame(step);
+		return stop;
 	}
 	/** How far into its note the cursor is, from 0 to 1. */
 	get into(): number {

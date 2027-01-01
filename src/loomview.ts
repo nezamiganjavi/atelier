@@ -17,6 +17,12 @@ const SIZE = "yarn-loom-size";
 const SPOTS = "yarn-loom-spots";
 const SAVED_TO = "yarn-loom-word-files";
 const ASKED = "yarn-loom-asked-marks";
+const COVERS = "yarn-loom-front-pages";
+/** The day it is for someone who writes into the night: it begins at four in the morning. */
+const today = () => {
+	const d = new Date(Date.now() - 4 * 3600000);
+	return [d.getFullYear(), d.getMonth() + 1, d.getDate()].join("-");
+};
 
 export interface LoomPlugin {
 	app: App;
@@ -148,6 +154,15 @@ export class LoomView extends TextFileView {
 				all[view.file.path] = { mode, line };
 				for (const old of Object.keys(all).slice(0, -200)) delete all[old];
 				app.saveLocalStorage(SPOTS, all);
+			},
+			get coverDue() {
+				return !!view.file && local<string>(app, COVERS)[view.file.path] !== today();
+			},
+			covered: () => {
+				if (!view.file) return;
+				const all = local<string>(app, COVERS);
+				for (const p of Object.keys(all)) if (all[p] !== today()) delete all[p];
+				app.saveLocalStorage(COVERS, { ...all, [view.file.path]: today() });
 			},
 			edited: () => {
 				this.requestSave(); // Obsidian's own, which also saves when it quits

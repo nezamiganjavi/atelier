@@ -24,6 +24,8 @@ export interface LoomTheme {
 	tile: { light: string; dark: string };
 	/** The picture behind the first page. How it lies there, and how it is dimmed in the dark, is said in styles.css. */
 	open?: string;
+	/** How far the picture comes down right beside the paper, in a page of a width: names up there are tabs of the paper, or they'd lie on paint. */
+	openTo?: (width: number) => number;
 	/** The page itself, a piece of 512 pixels that repeats. */
 	ground?: { light: string; dark: string };
 	/** Beside the paper, and beside the cards of Titles; and one big one for the foot of Titles. */

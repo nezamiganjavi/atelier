@@ -32,6 +32,9 @@ export interface LoomHost {
 	mode: LoomMode;
 	line: number;
 	remember(mode: LoomMode, line: number): void;
+	/** Whether this story hasn't shown its front page yet today; and that it has now. */
+	readonly coverDue: boolean;
+	covered(): void;
 	edited(): void;
 	icon(el: HTMLElement, name: string): void;
 	menu(e: MouseEvent, items: MenuItem[], text: boolean): void;
@@ -59,6 +62,8 @@ export function sentence(text: string, last: boolean): string {
 	return last ? "…" + s.slice(-most).replace(/^\S*\s/, "") : s.slice(0, most).replace(/\s\S*$/, "") + "…";
 }
 const many = (n: number, one: string) => `${n.toLocaleString("en")} ${one}${n === 1 ? "" : "s"}`;
+
+interface Cover { el: HTMLElement | null; line: number; mode: LoomMode; seen: boolean }
 
 export class Loom {
 	readonly root: HTMLElement;
@@ -89,6 +94,11 @@ export class Loom {
 	private pop: { el: HTMLElement; close(): void } | null = null;
 	private stop = new AbortController();
 	private later = 0;
+	/** The front page is shown first, and this is where the writer left off. Seen: it has been at the top of the page. */
+	private cover: Cover | null = null;
+	private rolling: ((rest?: boolean) => void) | null = null;
+	private touched = Date.now();
+	private clock = 0;
 	private drawn = "";
 	private drawnDoc: unknown = null;
 	private counted: { doc: unknown; words: number[][] } | null = null;
@@ -115,7 +125,10 @@ export class Loom {
 		this.page = new LoomPage(
 			pageEl,
 			{
-				edited: () => host.edited(),
+				edited: () => {
+					this.uncover();
+					host.edited();
+				},
 				moved: () => this.changed(),
 				icon: (el, n) => host.icon(el, n),
 				say: (t, undo) => host.say(t, undo ? () => this.undo() : undefined),
@@ -126,6 +139,9 @@ export class Loom {
 				surgery: (si) => this.surgery(si),
 				get smears() {
 					return me.theme?.smears ?? [];
+				},
+				get pictureTo() {
+					return me.lone < 0 ? (me.theme?.openTo?.(me.pageEl.clientWidth) ?? 0) : 0;
 				},
 				get pictureEnd() {
 					return me.heroEnd;
@@ -141,11 +157,16 @@ export class Loom {
 		const sig = { signal: this.stop.signal };
 		scroller.addEventListener("scroll", () => this.scrolled(), { ...sig, passive: true });
 		this.root.addEventListener("keydown", (e) => this.key(e), sig);
+		for (const type of ["keydown", "pointerdown", "wheel"]) this.root.addEventListener(type, () => (this.touched = Date.now()), { ...sig, capture: true, passive: true });
+		// (left open overnight, it is a new day all the same)
+		window.addEventListener("focus", () => this.morning(), sig);
+		this.clock = window.setInterval(() => this.morning(), 60000);
 		this.seen = new ResizeObserver(() => {
 			this.restyle();
 			this.paintCards();
 			this.thumb(true);
 			this.lift();
+			this.morning();
 		});
 		this.seen.observe(this.root);
 		this.seen.observe(this.segs.get("full")!); // its letters may come later
@@ -156,6 +177,8 @@ export class Loom {
 		this.arrive?.();
 		this.seen.disconnect();
 		window.clearTimeout(this.later);
+		window.clearInterval(this.clock);
+		this.rolling?.(false);
 		this.pop?.close();
 		this.page.destroy();
 		this.root.remove();
@@ -167,12 +190,71 @@ export class Loom {
 		this.page.open(text, this.name);
 		this.drawn = "";
 		this.dressUp();
-		this.setMode(this.host.mode);
-		const { line } = this.host;
-		if (line > 0 && line < this.page.doc.lines) window.requestAnimationFrame(() => this.page.goTo(line, this.mode === "full"));
+		const line = this.host.line < this.page.doc.lines ? this.host.line : 0;
+		if (this.theme?.open && this.host.coverDue) this.showCover(line, this.host.mode);
+		else {
+			this.setMode(this.host.mode);
+			if (line > 0) window.requestAnimationFrame(() => this.page.goTo(line, this.mode === "full"));
+		}
 		this.draw();
 		this.ask();
 		window.setTimeout(() => this.root.addClass("is-ready"), 400);
+	}
+	/** The first time each day a story with a look of its own shows its front page, and a button that leads on to where the writer left off. */
+	private showCover(line: number, mode: LoomMode): void {
+		const cover: Cover = { el: null, line, mode, seen: false };
+		this.cover = cover;
+		if (this.mode !== "full" || !this.root.dataset.mode) this.setMode("full");
+		this.page.front(line);
+		cover.line = this.page.doc.lineAt(this.page.view.state.selection.main.head).number - 1; // (a line that can be written in)
+		if (this.root.clientWidth) this.host.covered();
+		window.requestAnimationFrame(() => {
+			if (this.cover !== cover) return;
+			cover.seen = true;
+			this.page.view.scrollDOM.scrollTop = 0;
+			this.focus();
+			// nothing to lead on to
+			if (!line || (mode === "full" && this.page.nearTop(line))) return void (this.cover = null);
+			const at = this.page.at, { story, doc } = this.page, s = at && story.scenes[at[0]], n = s && at && s.notes[at[1]], scene = s && s.head >= 0 ? plainText(s.name) : "";
+			const b = (cover.el = this.root.createEl("button", { cls: "lm-on", attr: { title: "Enter" } }));
+			b.createSpan({ text: n?.title || scene ? "Continue at" : "Continue where you left off" });
+			if (n?.title || scene) b.createEl("b", { text: n ? (n.title ? nameOf(doc, n).text : scene) : scene });
+			this.host.icon(b.createSpan({ cls: "lm-ic" }), "arrow-down");
+			b.addEventListener("mousedown", (e) => e.preventDefault());
+			b.addEventListener("click", () => this.goOn());
+		});
+	}
+	/** From the front page to where the writer left off. */
+	private goOn(): void {
+		const { cover, page } = this;
+		if (!cover) return;
+		if (cover.mode !== "full") {
+			page.front(cover.line);
+			const { at } = page;
+			this.uncover();
+			return this.setMode(cover.mode, at);
+		}
+		this.uncover();
+		this.rolling = page.roll(cover.line, Math.round(Math.max(120, this.root.clientHeight * 0.3)), !!reduced?.matches, () => {
+			this.rolling = null;
+			this.remember();
+		});
+	}
+	private uncover(): void {
+		const el = this.cover?.el;
+		if (!this.cover) return;
+		this.cover = null;
+		el?.addClass("is-off");
+		window.setTimeout(() => el?.remove(), 260);
+		if (this.page.view.dom.ownerDocument.activeElement === this.page.view.scrollDOM) this.page.view.contentDOM.focus({ preventScroll: true });
+	}
+	/** A story that was left open shows its front page too once the day is a new one, but never under the writer's hands. */
+	private morning(): void {
+		if (this.cover && this.root.clientWidth) return this.host.covered();
+		if (!this.theme?.open || this.lone >= 0 || this.pop || this.rolling || !this.root.clientWidth || !this.root.dataset.mode) return;
+		if (Date.now() - this.touched < 2 * 3600000 || !this.host.coverDue || this.root.querySelector(".is-editing")) return;
+		const { page } = this;
+		this.showCover(page.doc.lineAt(page.view.state.selection.main.head).number - 1, this.mode);
 	}
 	/** Where Word could only copy its comments as text, offer to make them comments. Nothing changes unasked. */
 	private ask(): void {
@@ -200,7 +282,9 @@ export class Loom {
 		this.page.finish();
 	}
 	merge(text: string): void {
+		const head = () => this.page.doc.lineAt(this.page.view.state.selection.main.head).number - 1, waits = this.cover?.line === head();
 		this.page.merge(text);
+		if (this.cover && waits) this.cover.line = head();
 		this.changed();
 	}
 	rename(name: string): void {
@@ -237,7 +321,8 @@ export class Loom {
 		this.heroEnd = this.theme?.open ? this.hero.offsetHeight : 0; // (the top of it may lie above the page)
 	}
 	focus(): void {
-		if (this.mode === "full") this.page.view.focus();
+		if (this.cover) this.page.view.scrollDOM.focus({ preventScroll: true }); // the keys scroll, and nothing is written out of sight
+		else if (this.mode === "full") this.page.view.focus();
 		else this.root.focus();
 	}
 
@@ -296,6 +381,8 @@ export class Loom {
 	private scrolled(): void {
 		const top = this.lone < 0 && this.mode === "full" && this.page?.view.scrollDOM.scrollTop < Math.max(330, this.heroEnd - 260) && this.root.hasClass("has-picture");
 		this.bar.toggleClass("on-picture", !!top);
+		// whoever reads on from here has no need of the button
+		if (this.cover?.seen && this.page.view.scrollDOM.scrollTop > Math.max(this.heroEnd, this.root.clientHeight)) this.uncover();
 		if (this.lone >= 0 && this.past !== this.page.headOut(this.lone, this.page.room.top)) this.head();
 	}
 	undo(): void {
@@ -311,6 +398,11 @@ export class Loom {
 			return;
 		}
 		if ((e.target as HTMLElement).closest("input, [contenteditable=plaintext-only]")) return;
+		if (this.cover?.el && !(e.target as HTMLElement).closest(".cm-content, button") && !mod && !e.altKey && !e.isComposing && (e.key === "Enter" || (e.key.length === 1 && e.key !== " "))) {
+			e.preventDefault();
+			e.stopPropagation();
+			return this.goOn();
+		}
 		if (e.key === "Escape" && this.lone >= 0 && !e.isComposing) {
 			e.preventDefault();
 			e.stopPropagation();
@@ -336,6 +428,7 @@ export class Loom {
 	/** Show the story another way: the note looked at stays where it is on the screen, or `to` comes there. */
 	setMode(mode: LoomMode, to: At | null = null): void {
 		const was = this.mode;
+		if (this.root.dataset.mode && this.cover?.seen) this.uncover();
 		this.page.finish();
 		this.arrive?.();
 		if (this.lone >= 0 && mode === "full") return void this.leaveSurgery();
@@ -392,6 +485,7 @@ export class Loom {
 	surgery(si: number): void {
 		const { page } = this, s = page.story.scenes[si];
 		if (!s || s.aside || si === this.lone) return;
+		this.uncover();
 		page.finish();
 		this.arrive?.();
 		this.pop?.close();
@@ -819,6 +913,7 @@ export class Loom {
 	}
 	private at = new Map<LoomMode, [number, number]>();
 	private remember(): void {
+		if (this.cover) return; // (the place to go on to)
 		this.host.remember(this.lone >= 0 ? this.back : this.mode, this.page.doc.lineAt(this.page.view.state.selection.main.head).number - 1);
 	}
 	private changed(): void {

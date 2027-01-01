@@ -40,6 +40,7 @@ const theme: LoomTheme = {
 	by: "Poplars on the Epte, Monet",
 	tile: { light: tileLight, dark: tileDark },
 	open,
+	openTo: (width) => 555 + 375 * Math.max(1, width / 1800),
 	ground: { light: canvasLight, dark: canvasDark },
 	smears: [paint.smearLeft1, paint.smearLeft2, paint.smearLeft3, paint.smearLeft4, paint.smearRight1, paint.smearRight2, paint.smearRight3, paint.smearRight4, paint.titles2, paint.titles3, paint.titles4],
 	loose: [paint.titles4, paint.titles3, paint.titles2, paint.smearLeft3, paint.smearRight1, paint.smearLeft4, paint.smearRight3, paint.smearRight4],
