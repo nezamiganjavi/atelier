@@ -3567,7 +3567,7 @@ body.yarn-bare .workspace-leaf-content[data-type="yarn-loom"] > .view-header { d
 .lm-page .cm-line.lm-out { color: var(--yd-mute); }
 .lm-b { font-weight: 700; } .lm-i { font-style: italic; } .lm-s { text-decoration: line-through; } .lm-u { text-decoration: underline; text-underline-offset: .14em; } .lm-hl { background: var(--lm-hit); }
 .lm-hit { background: var(--lm-hit); border-radius: 2px; }
-.lm-page .cm-content ::selection, .lm-page .cm-content::selection { background: color-mix(in srgb, var(--yd-accent) 26%, transparent); }
+.lm-page .cm-content ::selection, .lm-page .cm-content::selection { background: var(--lm-pick, color-mix(in srgb, var(--yd-accent) 26%, transparent)); }
 .lm-seam { height: 31px; } .lm-seam.is-first { height: 0; } .lm-seam.is-hollow { height: 62px; padding: 31px var(--lm-pad) 0; color: var(--lm-faint); font-style: italic; cursor: text; } .lm-seam.is-first.is-hollow { height: 31px; padding-top: 0; }
 .lm-seam.is-last { box-sizing: content-box; padding-bottom: 40px; }
 .is-narrow .lm-seam.is-first.is-titled { height: 31px; }
@@ -3697,7 +3697,7 @@ body.yarn-bare .workspace-leaf-content[data-type="yarn-loom"] > .view-header { d
 .lm-root.yd-scope[data-story="lalka"] {
 	--yd-page: #eaeeed; --yd-card: #fff; --yd-panel: #dde6e3; --yd-sheet: #fff; --yd-flat: #f1f4f3; --yd-seg: #cfdcdc; --yd-seg-on: #fff;
 	--yd-ink: #14302b; --yd-body: #1d322d; --yd-mute: #516a66; --yd-done: #6d827e; --yd-line: rgba(16, 60, 54, .12); --yd-hover: rgba(16, 60, 54, .06); --yd-grip: #7c918d;
-	--yd-accent: #d8321c; --yd-link: #0b6b4a; --yd-tint: #d3e6dc; --yd-on-tint: #0b3f31;
+	--yd-accent: #5c9130; --lm-pick: rgba(178, 208, 42, .42); --yd-link: #0b6b4a; --yd-tint: #d3e6dc; --yd-on-tint: #0b3f31;
 	--yd-shadow: 0 1px 2px rgba(16, 50, 60, .05), 0 4px 14px -6px rgba(16, 50, 60, .14); --yd-raise: 0 1px 2px rgba(16, 50, 60, .07), 0 10px 26px -8px rgba(16, 50, 60, .28); --yd-float: 0 2px 6px rgba(16, 50, 44, .1), 0 22px 44px -8px rgba(16, 50, 44, .36);
 	--dim: none; --dim-paint: none; --lm-paper: #fff; --lm-edge: #f4f7f6; --lm-ink: #1d322d; --lm-seam: rgba(16, 60, 54, .25); --lm-now: #fff; --lm-faint: #7f9293; --lm-dash: #8ba6a2; --lm-hit: #ffe59a;
 	--lm-lay: 0 1px 2px rgba(16, 50, 44, .07), 0 8px 24px -4px rgba(16, 50, 44, .14); --lm-up: 0 0 0 1px rgba(16, 50, 44, .05), 0 5px 20px -3px rgba(16, 50, 44, .2);
@@ -3706,7 +3706,7 @@ body.yarn-bare .workspace-leaf-content[data-type="yarn-loom"] > .view-header { d
 .theme-dark .lm-root.yd-scope[data-story="lalka"] { /* greys with a breath of green; the page, the paper and what lies on them share one hue (canvas-dark.webp has it in it) */
 	--yd-page: #181a19; --yd-card: #242825; --yd-panel: #1e211f; --yd-sheet: #292d2a; --yd-flat: #1a1c1a; --yd-seg: #222623; --yd-seg-on: #3f4641;
 	--yd-ink: #f0f0ee; --yd-body: #dbdbd8; --yd-mute: #a0a09d; --yd-done: #858582; --yd-line: rgba(255, 254, 248, .085); --yd-hover: rgba(255, 254, 248, .065); --yd-grip: #7a7a78;
-	--yd-accent: #ff6a48; --yd-link: #b7cab2; --yd-tint: #313633; --yd-on-tint: #f3f3f0;
+	--yd-accent: #aac964; --lm-pick: rgba(170, 201, 100, .36); --yd-link: #b7cab2; --yd-tint: #313633; --yd-on-tint: #f3f3f0;
 	--yd-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 16px -8px rgba(0, 0, 0, .5); --yd-raise: 0 2px 4px rgba(0, 0, 0, .3), 0 14px 30px -8px rgba(0, 0, 0, .7); --yd-float: 0 2px 6px rgba(0, 0, 0, .35), 0 20px 50px -8px rgba(0, 0, 0, .8);
 	--dim: saturate(1.25) brightness(.67) contrast(1.1); --dim-paint: brightness(.74); --yd-n-sage: #1f5f4a; --lm-paper: #242825; --lm-edge: #1e211f; --lm-ink: #dbdbd8; --lm-seam: rgba(255, 254, 248, .18); --lm-now: #2b2f2c; --lm-faint: #7a7a78; --lm-dash: #747472; --lm-hit: #6d5a1c;
 	--lm-lay: 0 8px 24px -6px rgba(0, 0, 0, .6); --lm-up: inset 0 0 0 1px rgba(255, 254, 248, .09), 0 8px 26px -4px rgba(0, 0, 0, .6);
