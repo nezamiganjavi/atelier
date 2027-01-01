@@ -2,7 +2,6 @@ import type { LoomTheme, Smear } from "../../loomthemes";
 import open from "./open.webp";
 import canvasLight from "./canvas-light.webp";
 import canvasDark from "./canvas-dark.webp";
-import lines from "./lines.webp";
 import tileLight from "./tile-light.webp";
 import tileDark from "./tile-dark.webp";
 import smearLeft1 from "./smear-left-1.webp";
@@ -45,6 +44,5 @@ const theme: LoomTheme = {
 	smears: [paint.smearLeft1, paint.smearLeft2, paint.smearLeft3, paint.smearLeft4, paint.smearRight1, paint.smearRight2, paint.smearRight3, paint.smearRight4, paint.titles2, paint.titles3, paint.titles4],
 	loose: [paint.titles4, paint.titles3, paint.titles2, paint.smearLeft3, paint.smearRight1, paint.smearLeft4, paint.smearRight3, paint.smearRight4],
 	foot: paint.titles1,
-	lines: { src: lines, colors: ["coral", "peach", "sand", "mint", "sage", "fog", "storm", "dusk", "blossom", "clay", "chalk"], shapes: 4 },
 };
 export default theme;

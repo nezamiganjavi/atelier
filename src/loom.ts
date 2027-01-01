@@ -225,8 +225,7 @@ export class Loom {
 		if (theme) this.root.dataset.story = theme.id;
 		else delete this.root.dataset.story;
 		const g = theme?.ground;
-		const { lines } = theme ?? {};
-		this.root.setCssProps({ "--lines": lines ? `url(${address(lines.src)}) ` : "", "--lines-size": lines ? `${lines.shapes * 100}% ${lines.colors.length * 100}%` : "", "--ground-l": g ? `url(${address(g.light)})` : "", "--ground-d": g ? `url(${address(g.dark)})` : "" });
+		this.root.setCssProps({ "--ground-l": g ? `url(${address(g.light)})` : "", "--ground-d": g ? `url(${address(g.dark)})` : "" });
 		this.setPicture(this.host.picture);
 		this.measureHero();
 		this.page.repaint();
@@ -933,11 +932,6 @@ export class Loom {
 					u.dataset.n = String(ni);
 					u.style.width = Math.max(least, Math.round(words[si][ni] * k)) + "px";
 					if (n.color) u.dataset.color = n.color;
-					const own = this.theme?.lines, y = own && n.color ? own.colors.indexOf(n.color) : -1;
-					if (own && y >= 0) {
-						u.addClass("is-paint");
-						u.setCssProps({ "--shape": (100 * ((si + ni) % own.shapes)) / (own.shapes - 1) + "%", "--row": (100 * y) / (own.colors.length - 1) + "%" });
-					}
 					u.setAttribute("aria-label", nameOf(doc, n).text);
 				});
 			el.addEventListener("click", (e) => {

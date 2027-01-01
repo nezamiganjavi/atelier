@@ -30,8 +30,6 @@ export interface LoomTheme {
 	smears: Smear[];
 	loose: Smear[];
 	foot?: Smear;
-	/** The strokes a coloured note has on the timeline: one picture with a row for each colour, and some shapes side by side. */
-	lines?: { src: string; colors: string[]; shapes: number };
 }
 
 /** The property of a note that says which theme its Loom has. */
