@@ -3704,14 +3704,14 @@ body.yarn-bare .workspace-leaf-content[data-type="yarn-loom"] > .view-header { d
 	--dim: none; --dim-paint: none; --lm-paper: #fff; --lm-edge: #f4f7f6; --lm-ink: #1d322d; --lm-seam: rgba(16, 60, 54, .25); --lm-now: #fff; --lm-faint: #7f9293; --lm-dash: #8ba6a2; --lm-hit: #ffe59a;
 	--lm-lay: 0 1px 2px rgba(16, 50, 44, .07), 0 8px 24px -4px rgba(16, 50, 44, .14); --lm-up: 0 0 0 1px rgba(16, 50, 44, .05), 0 5px 20px -3px rgba(16, 50, 44, .2);
 }
-[data-story="lalka"] .lm-c { background: #d9eadd; box-shadow: 0 2px 0 #5fa98a; } [data-story="lalka"] .lm-c.is-lit { background: #c2dfca; } .theme-dark [data-story="lalka"] .lm-c { background: #3a3a3a; box-shadow: 0 2px 0 #8c8c8c; } .theme-dark [data-story="lalka"] .lm-c.is-lit { background: #4b4b4b; }
-.theme-dark .lm-root.yd-scope[data-story="lalka"] { /* plain greys: whatever has a colour here is paint, a note's own, or the red of the cursor */
-	--yd-page: #1a1a1a; --yd-card: #272727; --yd-panel: #202020; --yd-sheet: #2c2c2c; --yd-flat: #1c1c1c; --yd-seg: #252525; --yd-seg-on: #444;
-	--yd-ink: #f0f0f0; --yd-body: #dbdbdb; --yd-mute: #a0a0a0; --yd-done: #858585; --yd-line: rgba(255, 255, 255, .085); --yd-hover: rgba(255, 255, 255, .065); --yd-grip: #7a7a7a;
-	--yd-accent: #ff6a48; --yd-link: #c4c4c4; --yd-tint: #353535; --yd-on-tint: #f3f3f3;
+[data-story="lalka"] .lm-c { background: #d9eadd; box-shadow: 0 2px 0 #5fa98a; } [data-story="lalka"] .lm-c.is-lit { background: #c2dfca; } .theme-dark [data-story="lalka"] .lm-c { background: #3a3e38; box-shadow: 0 2px 0 #8f9f86; } .theme-dark [data-story="lalka"] .lm-c.is-lit { background: #4b5048; }
+.theme-dark .lm-root.yd-scope[data-story="lalka"] { /* greys with a breath of green, halfway between charcoal and plain (Arash, 2027-01-01) */
+	--yd-page: #191a19; --yd-card: #272727; --yd-panel: #202020; --yd-sheet: #2c2c2c; --yd-flat: #1b1c1b; --yd-seg: #252525; --yd-seg-on: #444443;
+	--yd-ink: #f0f0ee; --yd-body: #dbdbd8; --yd-mute: #a0a09d; --yd-done: #858582; --yd-line: rgba(255, 254, 248, .085); --yd-hover: rgba(255, 254, 248, .065); --yd-grip: #7a7a78;
+	--yd-accent: #ff6a48; --yd-link: #b7cab2; --yd-tint: #353534; --yd-on-tint: #f3f3f0;
 	--yd-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 16px -8px rgba(0, 0, 0, .5); --yd-raise: 0 2px 4px rgba(0, 0, 0, .3), 0 14px 30px -8px rgba(0, 0, 0, .7); --yd-float: 0 2px 6px rgba(0, 0, 0, .35), 0 20px 50px -8px rgba(0, 0, 0, .8);
-	--dim: saturate(1.25) brightness(.67) contrast(1.1); --dim-paint: brightness(.74); --yd-n-sage: #1f5f4a; --lm-paper: #272727; --lm-edge: #202020; --lm-ink: #dbdbdb; --lm-seam: rgba(255, 255, 255, .18); --lm-now: #2e2e2e; --lm-faint: #7a7a7a; --lm-dash: #747474; --lm-hit: #6d5a1c;
-	--lm-lay: 0 8px 24px -6px rgba(0, 0, 0, .6); --lm-up: inset 0 0 0 1px rgba(255, 255, 255, .09), 0 8px 26px -4px rgba(0, 0, 0, .6);
+	--dim: saturate(1.25) brightness(.67) contrast(1.1); --dim-paint: brightness(.74); --yd-n-sage: #1f5f4a; --lm-paper: #272727; --lm-edge: #202020; --lm-ink: #dbdbd8; --lm-seam: rgba(255, 254, 248, .18); --lm-now: #2e2e2e; --lm-faint: #7a7a78; --lm-dash: #747472; --lm-hit: #6d5a1c;
+	--lm-lay: 0 8px 24px -6px rgba(0, 0, 0, .6); --lm-up: inset 0 0 0 1px rgba(255, 254, 248, .09), 0 8px 26px -4px rgba(0, 0, 0, .6);
 }
 /* The Poplars were cut for a page 1800 wide. Narrower: their middle shows, and the strips stay by the paper. Wider: they grow round the point where
    the straight part ends (555px down), so that no paint comes down over the names beside the paper. */
